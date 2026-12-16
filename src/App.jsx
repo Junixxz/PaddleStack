@@ -1,0 +1,878 @@
+import React, { useLayoutEffect, useMemo, useState } from "react";
+
+const STORAGE_KEY = "pickleq-open-play-v1";
+
+function createInitialState() {
+  return {
+    players: [],
+    waiting: [],
+    courts: [
+      { id: "court-1", name: "Court 1", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
+      { id: "court-2", name: "Court 2", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
+      { id: "court-3", name: "Court 3", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
+    ],
+  };
+}
+
+function readSavedState() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return { state: createInitialState(), error: "" };
+
+    const parsed = JSON.parse(saved);
+    if (
+      !parsed ||
+      !Array.isArray(parsed.players) ||
+      !Array.isArray(parsed.waiting) ||
+      !Array.isArray(parsed.courts)
+    ) {
+      throw new Error("Saved session data has an unexpected format.");
+    }
+
+    return { state: parsed, error: "" };
+  } catch (error) {
+    console.error("Could not load the saved PaddleStack session.", error);
+    return {
+      state: createInitialState(),
+      error: "Saved session data could not be loaded. A fresh session is ready.",
+    };
+  }
+}
+
+function makeId() {
+  return globalThis.crypto?.randomUUID?.() ?? `player-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function percent(value) {
+  return `${Math.round(value * 100)}%`;
+}
+
+function playerStats(player) {
+  const games = player.wins + player.losses;
+  const points = player.pointsFor + player.pointsAgainst;
+  return {
+    games,
+    pointPercentage: points ? player.pointsFor / points : null,
+    winPercentage: games ? player.wins / games : null,
+  };
+}
+
+function rankPlayers(players, metric) {
+  const tieBreaker = metric === "winPercentage" ? "pointPercentage" : "winPercentage";
+  return players
+    .map((player) => ({ player, ...playerStats(player) }))
+    .filter((entry) => entry[metric] !== null)
+    .sort(
+      (a, b) =>
+        b[metric] - a[metric] ||
+        (b[tieBreaker] ?? -1) - (a[tieBreaker] ?? -1) ||
+        a.player.name.localeCompare(b.player.name),
+    )
+    .slice(0, 3);
+}
+
+function getCourtPlayers(waiting, playerById) {
+  const waitingIds = new Set(waiting);
+  const visited = new Set();
+  const groups = [];
+  let count = 0;
+
+  for (const id of waiting) {
+    if (visited.has(id)) continue;
+
+    const player = playerById.get(id);
+    const partner = player?.partnerId ? playerById.get(player.partnerId) : null;
+    if (partner && !waitingIds.has(partner.id)) {
+      visited.add(id);
+      continue;
+    }
+
+    const group =
+      partner && partner.partnerId === id && waitingIds.has(partner.id)
+        ? [id, partner.id]
+        : [id];
+    group.forEach((memberId) => visited.add(memberId));
+
+    if (count + group.length <= 4) {
+      groups.push(group);
+      count += group.length;
+    }
+    if (count === 4) break;
+  }
+
+  if (count !== 4) return [];
+  return [
+    ...groups.filter((group) => group.length === 2).flat(),
+    ...groups.filter((group) => group.length === 1).flat(),
+  ];
+}
+
+function queuePlayerWithPartner(waiting, playerId, partnerId) {
+  const queue = waiting.filter((id) => id !== playerId);
+  const partnerIndex = partnerId ? queue.indexOf(partnerId) : -1;
+  if (partnerIndex >= 0) {
+    queue.splice(partnerIndex + 1, 0, playerId);
+    return queue;
+  }
+  return [...queue, playerId];
+}
+
+function App() {
+  const [initial] = useState(readSavedState);
+  const [session, setSession] = useState(initial.state);
+  const [storageError, setStorageError] = useState(initial.error);
+  const [activeTab, setActiveTab] = useState("Courts");
+  const [playerName, setPlayerName] = useState("");
+  const [playerSkill, setPlayerSkill] = useState("3.0");
+  const [formError, setFormError] = useState("");
+  const [standingsSort, setStandingsSort] = useState("points");
+  const [courtName, setCourtName] = useState("");
+
+  useLayoutEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+      setStorageError("");
+    } catch (error) {
+      console.error("Could not save the PaddleStack session.", error);
+      setStorageError("Your browser could not save this session. Check its storage settings.");
+    }
+  }, [session]);
+
+  const playerById = useMemo(
+    () => new Map(session.players.map((player) => [player.id, player])),
+    [session.players],
+  );
+  const activePlayers = session.players.filter((player) => player.checkedIn);
+  const activeCount = activePlayers.length;
+  const waitingCount = session.waiting.length;
+  const playingIds = new Set(session.courts.flatMap((court) => court.playerIds));
+  const availableWaiting = session.waiting.filter(
+    (id) => playerById.get(id)?.checkedIn && !playingIds.has(id),
+  );
+  function addPlayer(event) {
+    event.preventDefault();
+    const name = playerName.trim();
+    if (!name) {
+      setFormError("Enter a player name to check in.");
+      return;
+    }
+
+    const existing = session.players.find(
+      (player) => player.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+    );
+    if (existing?.checkedIn) {
+      setFormError(`${existing.name} is already checked in.`);
+      return;
+    }
+
+    const playerId = existing?.id ?? makeId();
+    const newPlayer = existing
+      ? null
+      : {
+          id: playerId,
+          name,
+          skill: playerSkill,
+          checkedIn: true,
+          wins: 0,
+          losses: 0,
+          pointsFor: 0,
+          pointsAgainst: 0,
+          partnerId: null,
+        };
+
+    setSession((current) => {
+      const players = current.players.map((player) => {
+        if (player.id === playerId) return { ...player, checkedIn: true };
+        return player;
+      });
+      if (newPlayer) players.push(newPlayer);
+
+      return {
+        ...current,
+        players,
+        waiting: queuePlayerWithPartner(current.waiting, playerId, existing?.partnerId ?? null),
+      };
+    });
+    setPlayerName("");
+    setFormError("");
+  }
+
+  function setFixedPartner(playerId, nextPartnerId) {
+    const player = playerById.get(playerId);
+    const partnerId = nextPartnerId || null;
+    if (!player || player.partnerId === partnerId) return;
+    const candidate = partnerId ? playerById.get(partnerId) : null;
+    if (
+      partnerId &&
+      (!candidate ||
+        candidate.id === playerId ||
+        (!candidate.checkedIn && candidate.id !== player.partnerId) ||
+        (candidate.partnerId && candidate.partnerId !== playerId))
+    ) {
+      setFormError("Choose a checked-in player who does not have another fixed partner.");
+      return;
+    }
+    const previousPartnerId = player.partnerId;
+
+    setSession((current) => ({
+      ...current,
+      players: current.players.map((item) =>
+        item.id === playerId
+          ? { ...item, partnerId }
+          : item.id === previousPartnerId
+            ? { ...item, partnerId: null }
+            : item.id === partnerId
+              ? { ...item, partnerId: playerId }
+              : item,
+      ),
+      waiting: current.waiting.includes(playerId)
+        ? queuePlayerWithPartner(current.waiting, playerId, partnerId)
+        : current.waiting,
+      courts: current.courts.map((court) =>
+        previousPartnerId &&
+        previousPartnerId !== partnerId &&
+        (court.playerIds.includes(playerId) || court.playerIds.includes(previousPartnerId))
+          ? { ...court, rotateOnReturn: true }
+          : court,
+      ),
+    }));
+    setFormError("");
+  }
+
+  function toggleCheckIn(playerId) {
+    const assigned = session.courts.some((court) => court.playerIds.includes(playerId));
+    if (assigned) {
+      setFormError("A player must finish their court game before checking out.");
+      return;
+    }
+    const player = playerById.get(playerId);
+    if (!player) return;
+
+    setSession((current) => ({
+      ...current,
+      players: current.players.map((item) =>
+        item.id === playerId ? { ...item, checkedIn: !item.checkedIn } : item,
+      ),
+      waiting: player.checkedIn
+        ? current.waiting.filter((id) => id !== playerId)
+        : [...current.waiting, playerId],
+    }));
+    setFormError("");
+  }
+
+  function sendNextToCourt(courtId) {
+    const selected = getCourtPlayers(availableWaiting, playerById);
+    if (selected.length !== 4) return;
+    setSession((current) => ({
+      ...current,
+      waiting: current.waiting.filter((id) => !selected.includes(id)),
+      courts: current.courts.map((court) =>
+        court.id === courtId && court.playerIds.length === 0
+          ? { ...court, playerIds: selected }
+          : court,
+      ),
+    }));
+  }
+
+  function updateCourtScore(courtId, field, value) {
+    setSession((current) => ({
+      ...current,
+      courts: current.courts.map((court) =>
+        court.id === courtId ? { ...court, [field]: value } : court,
+      ),
+    }));
+  }
+
+  function finishGame(courtId, scoreOne, scoreTwo) {
+    if (scoreOne === "" || scoreTwo === "") {
+      setFormError("Enter both team scores before recording the winner.");
+      return false;
+    }
+
+    const leftScore = Number(scoreOne);
+    const rightScore = Number(scoreTwo);
+    if (
+      !Number.isInteger(leftScore) ||
+      !Number.isInteger(rightScore) ||
+      leftScore < 0 ||
+      rightScore < 0
+    ) {
+      setFormError("Enter whole-number scores for both teams.");
+      return false;
+    }
+    if (leftScore === rightScore) {
+      setFormError("Final scores cannot be tied.");
+      return false;
+    }
+    if (Math.max(leftScore, rightScore) < 11) {
+      setFormError("A team must reach at least 11 points to record a winner.");
+      return false;
+    }
+
+    const court = session.courts.find((item) => item.id === courtId);
+    if (!court || court.playerIds.length !== 4) return false;
+    const leftTeam = court.playerIds.slice(0, 2);
+    const rightTeam = court.playerIds.slice(2, 4);
+    const leftWon = leftScore > rightScore;
+    const winners = leftWon ? leftTeam : rightTeam;
+
+    setSession((current) => {
+      const returnOrder = court.rotateOnReturn
+        ? [court.playerIds[0], court.playerIds[2], court.playerIds[1], court.playerIds[3]]
+        : court.playerIds;
+      const finishedPlayerIds = returnOrder.filter((id) =>
+        current.players.some((player) => player.id === id && player.checkedIn),
+      );
+      const queue = [...current.waiting, ...finishedPlayerIds];
+      const nextPlayers = getCourtPlayers(queue, new Map(current.players.map((player) => [player.id, player])));
+      const nextPlayerIds = new Set(nextPlayers);
+
+      return {
+        ...current,
+        players: current.players.map((player) => {
+          if (!court.playerIds.includes(player.id)) return player;
+          const leftSide = leftTeam.includes(player.id);
+          const won = winners.includes(player.id);
+          return {
+            ...player,
+            wins: player.wins + (won ? 1 : 0),
+            losses: player.losses + (won ? 0 : 1),
+            pointsFor: player.pointsFor + (leftSide ? leftScore : rightScore),
+            pointsAgainst: player.pointsAgainst + (leftSide ? rightScore : leftScore),
+          };
+        }),
+        waiting: nextPlayers.length ? queue.filter((id) => !nextPlayerIds.has(id)) : queue,
+        courts: current.courts.map((item) =>
+          item.id === courtId
+            ? { ...item, playerIds: nextPlayers, scoreOne: "", scoreTwo: "", rotateOnReturn: false }
+            : item,
+        ),
+      };
+    });
+    setFormError("");
+    return true;
+  }
+
+  function resetSession() {
+    const confirmed = window.confirm(
+      "Reset this session? All players, scores, standings, queue, and court assignments will be cleared.",
+    );
+    if (!confirmed) return;
+
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (error) {
+      console.error("Could not clear the saved PaddleStack session.", error);
+      setStorageError("Saved data could not be cleared. Check your browser storage settings.");
+      return;
+    }
+
+    setSession(createInitialState());
+    setActiveTab("Courts");
+    setPlayerName("");
+    setCourtName("");
+    setFormError("");
+    setStandingsSort("points");
+  }
+
+  function addCourt(event) {
+    event.preventDefault();
+    const name = courtName.trim();
+    if (!name) return;
+    if (session.courts.some((court) => court.name.toLowerCase() === name.toLowerCase())) {
+      setFormError("A court with that name already exists.");
+      return;
+    }
+    setSession((current) => ({
+      ...current,
+      courts: [...current.courts, { id: makeId(), name, playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false }],
+    }));
+    setCourtName("");
+    setFormError("");
+  }
+
+  function removeCourt(courtId) {
+    const court = session.courts.find((item) => item.id === courtId);
+    if (!court || court.playerIds.length) return;
+    setSession((current) => ({
+      ...current,
+      courts: current.courts.filter((item) => item.id !== courtId),
+    }));
+  }
+
+  const standings = [...session.players].sort((a, b) => {
+    const aStats = playerStats(a);
+    const bStats = playerStats(b);
+    const primary =
+      standingsSort === "points"
+        ? (bStats.pointPercentage ?? -1) - (aStats.pointPercentage ?? -1)
+        : (bStats.winPercentage ?? -1) - (aStats.winPercentage ?? -1);
+    if (primary) return primary;
+    const secondary =
+      standingsSort === "points"
+        ? (bStats.winPercentage ?? -1) - (aStats.winPercentage ?? -1)
+        : (bStats.pointPercentage ?? -1) - (aStats.pointPercentage ?? -1);
+    return secondary || a.name.localeCompare(b.name);
+  });
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <a className="brand" href="#" onClick={(event) => event.preventDefault()}>
+          <span className="brand-mark" aria-hidden="true">P</span>
+          <span>Paddle<span className="brand-accent">Stack</span></span>
+        </a>
+        <div className="venue-label">OPEN PLAY</div>
+        <nav className="main-nav" aria-label="Main navigation">
+          {[
+            { name: "Courts", icon: "▦" },
+            { name: "Players", icon: "♧" },
+            { name: "Standings", icon: "↗" },
+          ].map((item) => (
+            <button
+              className={`nav-item ${activeTab === item.name ? "selected" : ""}`}
+              key={item.name}
+              onClick={() => setActiveTab(item.name)}
+            >
+              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+              <span>{item.name}</span>
+              {item.name === "Players" && <span className="nav-count">{activeCount}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <span className="online-dot" />
+          <div>
+            <strong>Local session</strong>
+              <span>Auto-saved on this device</span>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <div className="breadcrumb">Open play <span>/</span> Today</div>
+          <div className="topbar-right">
+            <span className="live-pill"><span /> SESSION LIVE</span>
+            <span className="today-date">{new Intl.DateTimeFormat("en", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            }).format(new Date())}</span>
+          </div>
+        </header>
+
+        <div className="page-wrap">
+          <section className="page-heading">
+            <div>
+              <p className="eyebrow">YOUR COURT, YOUR QUEUE</p>
+              <h1>{activeTab === "Courts" ? "Court overview" : activeTab}</h1>
+              <p className="page-description">
+                {activeTab === "Courts"
+                  ? "Keep games moving and get everyone in on the action."
+                  : activeTab === "Players"
+                    ? "Check players in and manage who's waiting to play."
+                    : "Track results and see how everyone is playing."}
+              </p>
+            </div>
+            <div className="heading-actions">
+              <div className="heading-stats">
+                <div><span className="stat-dot green" /><strong>{activeCount}</strong><span>checked in</span></div>
+                <div><span className="stat-dot orange" /><strong>{waitingCount}</strong><span>on standby</span></div>
+              </div>
+              <button className="reset-button" type="button" onClick={resetSession}>Reset session</button>
+            </div>
+          </section>
+
+          {storageError && <div className="notice" role="status">{storageError}</div>}
+          {formError && (
+            <div className="notice error-notice" role="alert">
+              <span>{formError}</span>
+              <button onClick={() => setFormError("")} aria-label="Dismiss message">×</button>
+            </div>
+          )}
+
+          {activeTab === "Courts" && (
+            <div className="dashboard-layout">
+              <section className="content-column">
+                <div className="section-heading">
+                  <div>
+                    <h2>Courts <span className="subtle-count">{session.courts.length}</span></h2>
+                    <p>Four players make a game. Scores update standings automatically.</p>
+                  </div>
+                  <form className="add-court-form" onSubmit={addCourt}>
+                    <input
+                      aria-label="New court name"
+                      value={courtName}
+                      onChange={(event) => setCourtName(event.target.value)}
+                      placeholder="Court name"
+                      maxLength={24}
+                    />
+                    <button className="button button-light" type="submit">+ Add court</button>
+                  </form>
+                </div>
+                {session.courts.length ? (
+                  <div className="court-grid">
+                    {session.courts.map((court, index) => (
+                      <CourtCard
+                        key={court.id}
+                        court={court}
+                        index={index}
+                        players={court.playerIds.map((id) => playerById.get(id)).filter(Boolean)}
+                        scoreOne={court.scoreOne ?? ""}
+                        scoreTwo={court.scoreTwo ?? ""}
+                        canStart={getCourtPlayers(availableWaiting, playerById).length === 4}
+                        onStart={() => sendNextToCourt(court.id)}
+                        onFinish={(left, right) => finishGame(court.id, left, right)}
+                        onScoreChange={(field, value) => updateCourtScore(court.id, field, value)}
+                        onRemove={() => removeCourt(court.id)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-card">
+                    <span className="empty-icon">▦</span>
+                    <h3>No courts yet</h3>
+                    <p>Add a court to start organizing games.</p>
+                  </div>
+                )}
+              </section>
+              <div className="sidebar-column">
+                <StandbyPanel
+                  players={availableWaiting.map((id) => playerById.get(id)).filter(Boolean)}
+                  courts={session.courts}
+                  onViewPlayers={() => setActiveTab("Players")}
+                />
+                <TopPlayersPanel players={session.players} />
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Players" && (
+            <div className="players-layout">
+              <section className="panel checkin-panel">
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">WELCOME TO THE COURT</p>
+                    <h2>Player check-in</h2>
+                    <p>Add a player to today's standby queue.</p>
+                  </div>
+                  <span className="checkin-icon">＋</span>
+                </div>
+                <form className="checkin-form" onSubmit={addPlayer}>
+                  <label>
+                    Player name
+                    <input
+                      value={playerName}
+                      onChange={(event) => setPlayerName(event.target.value)}
+                      placeholder="e.g. Alex Morgan"
+                      maxLength={40}
+                    />
+                  </label>
+                  <label>
+                    Skill level <span className="optional-label">optional</span>
+                    <select value={playerSkill} onChange={(event) => setPlayerSkill(event.target.value)}>
+                      <option value="2.0">2.0 · Beginner</option>
+                      <option value="2.5">2.5 · Beginner+</option>
+                      <option value="3.0">3.0 · Intermediate</option>
+                      <option value="3.5">3.5 · Intermediate+</option>
+                      <option value="4.0">4.0 · Advanced</option>
+                      <option value="4.5">4.5 · Advanced+</option>
+                      <option value="5.0">5.0 · Expert</option>
+                    </select>
+                  </label>
+                  <button className="button button-primary" type="submit">Check in player <span>→</span></button>
+                </form>
+              </section>
+              <section className="panel roster-panel">
+                <div className="section-heading roster-heading">
+                  <div>
+                    <h2>Today's players <span className="subtle-count">{activeCount}</span></h2>
+                    <p>Checked-in players are added to the end of standby.</p>
+                  </div>
+                </div>
+                {session.players.length ? (
+                  <div className="roster-list">
+                    {session.players.map((player) => {
+                      const onCourt = playingIds.has(player.id);
+                      const partner = player.partnerId ? playerById.get(player.partnerId) : null;
+                      const partnerOptions = session.players.filter(
+                        (candidate) =>
+                          candidate.id !== player.id &&
+                          (candidate.checkedIn || candidate.id === player.partnerId) &&
+                          (!candidate.partnerId || candidate.partnerId === player.id),
+                      );
+                      return (
+                        <div className="roster-row" key={player.id}>
+                          <PlayerAvatar name={player.name} />
+                          <div className="roster-name">
+                            <strong>{player.name}</strong>
+                            <span>
+                              {player.skill} skill · {playerStats(player).games} games
+                              {player.partnerId && ` · Fixed: ${partner?.name ?? "partner"}`}
+                            </span>
+                          </div>
+                          <span className={`status-tag ${player.checkedIn ? (onCourt ? "playing" : "waiting") : "checked-out"}`}>
+                            {onCourt ? "Playing" : player.checkedIn ? "Standby" : "Checked out"}
+                          </span>
+                          <div className="roster-actions">
+                            <select
+                              className="partner-select"
+                              aria-label={`Fixed partner for ${player.name}`}
+                              value={player.partnerId ?? ""}
+                              disabled={!player.checkedIn && !player.partnerId}
+                              onChange={(event) => setFixedPartner(player.id, event.target.value)}
+                            >
+                              <option value="">No fixed partner</option>
+                              {partnerOptions.map((candidate) => (
+                                <option key={candidate.id} value={candidate.id}>
+                                  {candidate.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              className="text-button"
+                              onClick={() => toggleCheckIn(player.id)}
+                              disabled={onCourt}
+                            >
+                              {player.checkedIn ? "Check out" : "Check in"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="empty-card roster-empty">
+                    <span className="empty-icon">♧</span>
+                    <h3>No players checked in</h3>
+                    <p>Add your first player above to get the queue going.</p>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {activeTab === "Standings" && (
+            <section className="panel standings-panel">
+              <div className="section-heading standings-heading">
+                <div>
+                  <h2>Player standings</h2>
+                  <p>Point % = points scored ÷ total points played. Win % = games won ÷ games played.</p>
+                </div>
+                <div className="sort-control" aria-label="Sort standings">
+                  <span>Sort by</span>
+                  <button
+                    className={standingsSort === "points" ? "active" : ""}
+                    onClick={() => setStandingsSort("points")}
+                  >Points %</button>
+                  <button
+                    className={standingsSort === "wins" ? "active" : ""}
+                    onClick={() => setStandingsSort("wins")}
+                  >Win %</button>
+                </div>
+              </div>
+              {standings.length ? (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>RANK</th><th>PLAYER</th><th>STATUS</th><th>GAMES</th>
+                        <th>W–L</th><th>POINTS</th><th>POINT %</th><th>WIN %</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {standings.map((player, index) => {
+                        const stats = playerStats(player);
+                        return (
+                          <tr key={player.id}>
+                            <td><span className={`rank ${index === 0 && stats.games ? "rank-first" : ""}`}>{String(index + 1).padStart(2, "0")}</span></td>
+                            <td>
+                              <div className="table-player"><PlayerAvatar name={player.name} small /><strong>{player.name}</strong></div>
+                            </td>
+                            <td><span className={`status-tag ${player.checkedIn ? (playingIds.has(player.id) ? "playing" : "waiting") : "checked-out"}`}>{playingIds.has(player.id) ? "Playing" : player.checkedIn ? "Checked in" : "Checked out"}</span></td>
+                            <td>{stats.games}</td>
+                            <td>{player.wins}–{player.losses}</td>
+                            <td>{player.pointsFor}–{player.pointsAgainst}</td>
+                            <td><strong className="metric-value">{stats.pointPercentage === null ? "—" : percent(stats.pointPercentage)}</strong></td>
+                            <td><strong className="metric-value">{stats.winPercentage === null ? "—" : percent(stats.winPercentage)}</strong></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="empty-card standings-empty">
+                  <span className="empty-icon">↗</span>
+                  <h3>Standings are warming up</h3>
+                  <p>Check in players and finish a game to see the leaderboard.</p>
+                </div>
+              )}
+              <div className="standings-footnote"><span>ⓘ</span> Standings update as soon as a game score is saved. Players with no completed games show —.</div>
+            </section>
+          )}
+
+          <footer className="page-footer">
+            <span>Made for good games.</span>
+            <span><span className="online-dot" /> Data is stored on this device only</span>
+          </footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function CourtCard({ court, index, players, scoreOne, scoreTwo, canStart, onStart, onFinish, onScoreChange, onRemove }) {
+  const isPlaying = players.length === 4;
+
+  function submitScore(event) {
+    event.preventDefault();
+    onFinish(scoreOne, scoreTwo);
+  }
+
+  return (
+    <article className={`court-card ${isPlaying ? "court-active" : ""}`}>
+      <div className="court-card-top">
+        <div className="court-title-wrap">
+          <span className={`court-number ${isPlaying ? "active-number" : ""}`}>{String(index + 1).padStart(2, "0")}</span>
+          <div>
+            <h3>{court.name}</h3>
+            <span className="court-status">{isPlaying ? "GAME IN PROGRESS" : "READY FOR PLAYERS"}</span>
+          </div>
+        </div>
+        {!isPlaying && <button className="icon-button" onClick={onRemove} title="Remove court" aria-label={`Remove ${court.name}`}>×</button>}
+        {isPlaying && <span className="playing-pulse" />}
+      </div>
+      {isPlaying ? (
+        <>
+          <div className="teams">
+            <div className="team">
+              <span className="team-label">TEAM A</span>
+              {players.slice(0, 2).map((player) => <span className="team-player" key={player.id}>{player.name}</span>)}
+            </div>
+            <span className="versus">VS</span>
+            <div className="team team-right">
+              <span className="team-label">TEAM B</span>
+              {players.slice(2, 4).map((player) => <span className="team-player" key={player.id}>{player.name}</span>)}
+            </div>
+          </div>
+          <form className="score-form" onSubmit={submitScore}>
+            <label>
+              <span>TEAM A SCORE</span>
+              <input aria-label={`${court.name} Team A score`} type="number" min="0" step="1" value={scoreOne} onChange={(event) => onScoreChange("scoreOne", event.target.value)} placeholder="0" required />
+            </label>
+            <span className="score-divider">—</span>
+            <label>
+              <span>TEAM B SCORE</span>
+              <input aria-label={`${court.name} Team B score`} type="number" min="0" step="1" value={scoreTwo} onChange={(event) => onScoreChange("scoreTwo", event.target.value)} placeholder="0" required />
+            </label>
+            <button className="visually-hidden-submit" type="submit" aria-label="Record final score" />
+            <span className="score-hint">Enter both scores, then press Enter or Done. First team to 11 wins automatically.</span>
+          </form>
+        </>
+      ) : (
+        <div className="court-empty">
+          <div className="court-illustration" aria-hidden="true">
+            <span /><span /><span /><span />
+          </div>
+          <p>Waiting for the next game</p>
+          <button className="button button-light start-button" onClick={onStart} disabled={!canStart}>
+            {canStart ? "Send next 4 players" : "Need 4 players to start"}
+            {canStart && <span>→</span>}
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function StandbyPanel({ players, courts, onViewPlayers }) {
+  const openCourts = courts.filter((court) => !court.playerIds.length).length;
+  return (
+    <aside className="standby-panel panel">
+      <div className="standby-heading">
+        <div>
+          <div className="standby-title"><span className="standby-dot" /> Standby queue</div>
+          <p>Finished players rejoin at the back; the next four go to court.</p>
+        </div>
+        <span className="queue-count">{players.length}</span>
+      </div>
+      <div className="queue-summary">
+        <span>{players.length} waiting</span>
+        <span>{openCourts} courts open</span>
+      </div>
+      {players.length ? (
+        <div className="queue-list">
+          {players.map((player, index) => (
+            <div className="queue-row" key={player.id}>
+              <span className="queue-position">{String(index + 1).padStart(2, "0")}</span>
+              <PlayerAvatar name={player.name} small />
+              <div className="queue-player">
+                <strong>{player.name}</strong>
+                <span>Level {player.skill}</span>
+              </div>
+              {index < 4 && <span className="up-next">UP NEXT</span>}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="queue-empty">
+          <span className="queue-empty-icon">⌁</span>
+          <strong>Queue is clear</strong>
+          <span>Check in players to fill the next game.</span>
+        </div>
+      )}
+      <button className="button button-outline queue-action" onClick={onViewPlayers}>
+        Check in players <span>→</span>
+      </button>
+    </aside>
+  );
+}
+
+function TopPlayersPanel({ players }) {
+  return (
+    <section className="panel leaders-panel">
+      <div className="leaders-heading">
+        <div>
+          <h2>Session leaders</h2>
+          <p>Top three players by each stat.</p>
+        </div>
+        <span className="leaders-badge">TOP 3</span>
+      </div>
+      <LeaderboardGroup title="WIN %" metric="winPercentage" leaders={rankPlayers(players, "winPercentage")} />
+      <LeaderboardGroup title="POINT %" metric="pointPercentage" leaders={rankPlayers(players, "pointPercentage")} />
+    </section>
+  );
+}
+
+function LeaderboardGroup({ title, metric, leaders }) {
+  const places = ["1ST", "2ND", "3RD"];
+  return (
+    <div className="leaderboard-group">
+      <h3>{title}</h3>
+      {leaders.length ? (
+        <ol className="leaderboard-list">
+          {leaders.map((entry, index) => (
+            <li className="leaderboard-row" key={entry.player.id}>
+              <span className={`leaderboard-place place-${index + 1}`}>{places[index]}</span>
+              <strong className="leaderboard-name">{entry.player.name}</strong>
+              <span className="leaderboard-value">{percent(entry[metric])}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="leaderboard-empty">Complete a game to see leaders.</p>
+      )}
+    </div>
+  );
+}
+
+function PlayerAvatar({ name, small = false }) {
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+  const palette = ["avatar-green", "avatar-peach", "avatar-blue", "avatar-yellow", "avatar-lilac"];
+  const color = palette[(name.charCodeAt(0) || 0) % palette.length];
+  return <span className={`player-avatar ${color} ${small ? "avatar-small" : ""}`}>{initials}</span>;
+}
+
+export default App;
