@@ -420,7 +420,10 @@ function App() {
       <aside className="sidebar">
         <a className="brand" href="#" onClick={(event) => event.preventDefault()}>
           <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
-          <span>Paddle<span className="brand-accent">Stacking</span></span>
+          <span className="brand-copy">
+            <span className="brand-name">Paddle<span className="brand-accent">Stacking</span></span>
+            <span className="brand-subtitle">Free app for players</span>
+          </span>
         </a>
         <div className="venue-label">OPEN PLAY</div>
         <nav className="main-nav" aria-label="Main navigation">
