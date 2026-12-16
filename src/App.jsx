@@ -31,7 +31,7 @@ function readSavedState() {
 
     return { state: parsed, error: "" };
   } catch (error) {
-    console.error("Could not load the saved PaddleStack session.", error);
+    console.error("Could not load the saved PaddleStacking session.", error);
     return {
       state: createInitialState(),
       error: "Saved session data could not be loaded. A fresh session is ready.",
@@ -133,7 +133,7 @@ function App() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
       setStorageError("");
     } catch (error) {
-      console.error("Could not save the PaddleStack session.", error);
+      console.error("Could not save the PaddleStacking session.", error);
       setStorageError("Your browser could not save this session. Check its storage settings.");
     }
   }, [session]);
@@ -362,7 +362,7 @@ function App() {
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch (error) {
-      console.error("Could not clear the saved PaddleStack session.", error);
+      console.error("Could not clear the saved PaddleStacking session.", error);
       setStorageError("Saved data could not be cleared. Check your browser storage settings.");
       return;
     }
@@ -419,8 +419,8 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <a className="brand" href="#" onClick={(event) => event.preventDefault()}>
-          <span className="brand-mark" aria-hidden="true">P</span>
-          <span>Paddle<span className="brand-accent">Stack</span></span>
+          <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
+          <span>Paddle<span className="brand-accent">Stacking</span></span>
         </a>
         <div className="venue-label">OPEN PLAY</div>
         <nav className="main-nav" aria-label="Main navigation">
