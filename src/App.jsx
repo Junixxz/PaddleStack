@@ -1,7 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import LZString from "lz-string";
+import QRCode from "qrcode";
 
 const STORAGE_KEY = "pickleq-open-play-v1";
 const THEME_STORAGE_KEY = "pickleq-theme-preference-v1";
+const ROSTER_PAGE_SIZE = 11;
+const QUEUE_PAGE_SIZE = 4;
 
 function readThemePreference() {
   try {
@@ -59,6 +63,103 @@ function readSavedState() {
     return {
       state: createInitialState(),
       error: "Saved session data could not be loaded. A fresh session is ready.",
+    };
+  }
+}
+
+function createPlayerViewUrl(session) {
+  const checkedInIds = new Set(
+    session.players.filter((player) => player.checkedIn).map((player) => player.id),
+  );
+  const players = session.players
+    .filter((player) => player.checkedIn)
+    .map((player) => ({
+      name: player.name,
+      skill: player.skill,
+      wins: player.wins,
+      losses: player.losses,
+      pointsFor: player.pointsFor,
+      pointsAgainst: player.pointsAgainst,
+      isPlaying: session.courts.some((court) => court.playerIds.includes(player.id)),
+    }));
+  const playerById = new Map(session.players.map((player) => [player.id, player]));
+  const snapshot = {
+    organizerName: session.organizerName?.trim() || "Organizer not specified",
+    generatedAt: Date.now(),
+    players,
+    courts: session.courts
+      .filter(
+        (court) =>
+          court.playerIds.length === 4 &&
+          court.playerIds.every((id) => checkedInIds.has(id)),
+      )
+      .map((court) => ({
+        name: court.name,
+        teams: [
+          court.playerIds.slice(0, 2).map((id) => playerById.get(id)?.name ?? ""),
+          court.playerIds.slice(2, 4).map((id) => playerById.get(id)?.name ?? ""),
+        ],
+        scoreOne: court.scoreOne ?? "",
+        scoreTwo: court.scoreTwo ?? "",
+      })),
+  };
+  const compressed = LZString.compressToEncodedURIComponent(JSON.stringify(snapshot));
+  const url = new URL(window.location.href);
+  url.hash = `player-view=${compressed}`;
+  return url.toString();
+}
+
+function isValidPlayerViewSnapshot(snapshot) {
+  return Boolean(
+    snapshot &&
+      typeof snapshot.organizerName === "string" &&
+      Number.isFinite(snapshot.generatedAt) &&
+      Array.isArray(snapshot.players) &&
+      snapshot.players.every(
+        (player) =>
+          player &&
+          typeof player.name === "string" &&
+          typeof player.skill === "string" &&
+          ["wins", "losses", "pointsFor", "pointsAgainst"].every((key) =>
+            Number.isFinite(player[key]),
+          ) &&
+          typeof player.isPlaying === "boolean",
+      ) &&
+      Array.isArray(snapshot.courts) &&
+      snapshot.courts.every(
+        (court) =>
+          court &&
+          typeof court.name === "string" &&
+          Array.isArray(court.teams) &&
+          court.teams.length === 2 &&
+          court.teams.every(
+            (team) => Array.isArray(team) && team.length === 2 && team.every((name) => typeof name === "string"),
+          ) &&
+          typeof court.scoreOne === "string" &&
+          typeof court.scoreTwo === "string",
+      ),
+  );
+}
+
+function readPlayerView() {
+  const prefix = "#player-view=";
+  if (!window.location.hash.startsWith(prefix)) return { isViewer: false };
+
+  try {
+    const compressed = decodeURIComponent(window.location.hash.slice(prefix.length));
+    const json = LZString.decompressFromEncodedURIComponent(compressed);
+    if (!json) throw new Error("The shared player view is empty.");
+    const snapshot = JSON.parse(json);
+    if (!isValidPlayerViewSnapshot(snapshot)) {
+      throw new Error("The shared player view has an unexpected format.");
+    }
+    return { isViewer: true, snapshot, error: "" };
+  } catch (error) {
+    console.error("Could not open the PaddleStacking player QR view.", error);
+    return {
+      isViewer: true,
+      snapshot: null,
+      error: "This player QR link is invalid or damaged. Ask the organizer to share the latest QR again.",
     };
   }
 }
@@ -132,16 +233,13 @@ function getCourtPlayers(waiting, playerById) {
 }
 
 function getEligibleCourtPlayers(waiting, playerById) {
-  const outcomes = [...new Set(waiting.map((id) => playerById.get(id)?.lastResult ?? null))];
-
-  for (const outcome of outcomes) {
-    const sameOutcome = waiting.filter(
-      (id) => (playerById.get(id)?.lastResult ?? null) === outcome,
-    );
-    if (sameOutcome.length < 4) continue;
-
+  const firstOutcome = playerById.get(waiting[0])?.lastResult ?? null;
+  const sameOutcome = waiting.filter(
+    (id) => (playerById.get(id)?.lastResult ?? null) === firstOutcome,
+  );
+  if (sameOutcome.length >= 4) {
     const selected = getCourtPlayers(sameOutcome, playerById);
-    if (selected.length === 4) return selected;
+    if (selected.length === 4 && selected.includes(waiting[0])) return selected;
   }
 
   return getCourtPlayers(waiting, playerById);
@@ -196,6 +294,21 @@ function queuePlayerWithPartner(waiting, playerId, partnerId) {
 }
 
 function App() {
+  const [playerView, setPlayerView] = useState(readPlayerView);
+
+  useEffect(() => {
+    const updatePlayerView = () => setPlayerView(readPlayerView());
+    window.addEventListener("hashchange", updatePlayerView);
+    return () => window.removeEventListener("hashchange", updatePlayerView);
+  }, []);
+
+  if (playerView.isViewer) {
+    return <PlayerSnapshotPage snapshot={playerView.snapshot} error={playerView.error} />;
+  }
+  return <OrganizerApp />;
+}
+
+function OrganizerApp() {
   const [initial] = useState(() => {
     const savedState = readSavedState();
     const theme = readThemePreference();
@@ -214,9 +327,12 @@ function App() {
   const [activeTab, setActiveTab] = useState("Courts");
   const [playerName, setPlayerName] = useState("");
   const [playerSkill, setPlayerSkill] = useState("3.0");
+  const [playersPage, setPlayersPage] = useState(1);
   const [formError, setFormError] = useState("");
   const [standingsSort, setStandingsSort] = useState("points");
   const [courtName, setCourtName] = useState("");
+  const [playerQrData, setPlayerQrData] = useState("");
+  const [playerQrError, setPlayerQrError] = useState("");
   const activeTheme = themePreference === "system" ? systemTheme : themePreference;
 
   useEffect(() => {
@@ -246,11 +362,34 @@ function App() {
   );
   const activePlayers = session.players.filter((player) => player.checkedIn);
   const activeCount = activePlayers.length;
+  const totalPlayerPages = Math.max(1, Math.ceil(session.players.length / ROSTER_PAGE_SIZE));
+  const playerPageStart = (playersPage - 1) * ROSTER_PAGE_SIZE;
+  const visiblePlayers = session.players.slice(playerPageStart, playerPageStart + ROSTER_PAGE_SIZE);
   const waitingCount = session.waiting.length;
   const playingIds = new Set(session.courts.flatMap((court) => court.playerIds));
   const availableWaiting = session.waiting.filter(
     (id) => playerById.get(id)?.checkedIn && !playingIds.has(id),
   );
+  const playerViewUrl = useMemo(() => createPlayerViewUrl(session), [session]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPlayerQrData("");
+    setPlayerQrError("");
+
+    if (!activeCount) return () => { cancelled = true; };
+
+    QRCode.toDataURL(playerViewUrl, { errorCorrectionLevel: "M", margin: 1, width: 220 })
+      .then((dataUrl) => {
+        if (!cancelled) setPlayerQrData(dataUrl);
+      })
+      .catch((error) => {
+        console.error("Could not generate the PaddleStacking player QR code.", error);
+        if (!cancelled) setPlayerQrError("QR code could not be generated. Try refreshing the page.");
+      });
+
+    return () => { cancelled = true; };
+  }, [playerViewUrl, activeCount]);
 
   function chooseTheme(preference) {
     setThemePreference(preference);
@@ -497,6 +636,7 @@ function App() {
     setSession(createInitialState());
     setActiveTab("Courts");
     setPlayerName("");
+    setPlayersPage(1);
     setCourtName("");
     setFormError("");
     setStandingsSort("points");
@@ -776,6 +916,12 @@ function App() {
                     />
                   </label>
                 </section>
+                <PlayerQrPanel
+                  checkedInCount={activeCount}
+                  dataUrl={playerQrData}
+                  error={playerQrError}
+                  shareUrl={playerViewUrl}
+                />
               </div>
               <section className="panel roster-panel">
                 <div className="section-heading roster-heading">
@@ -786,7 +932,7 @@ function App() {
                 </div>
                 {session.players.length ? (
                   <div className="roster-list">
-                    {session.players.map((player) => {
+                    {visiblePlayers.map((player) => {
                       const onCourt = playingIds.has(player.id);
                       const partner = player.partnerId ? playerById.get(player.partnerId) : null;
                       const partnerOptions = session.players.filter(
@@ -841,6 +987,32 @@ function App() {
                     <h3>No players checked in</h3>
                     <p>Add your first player above to get the queue going.</p>
                   </div>
+                )}
+                {totalPlayerPages > 1 && (
+                  <nav className="roster-pagination" aria-label="Today's players pages">
+                    <span>
+                      Showing {playerPageStart + 1}–{Math.min(playerPageStart + ROSTER_PAGE_SIZE, session.players.length)} of {session.players.length}
+                    </span>
+                    <div className="roster-pagination-controls">
+                      <button
+                        type="button"
+                        onClick={() => setPlayersPage((page) => Math.max(1, page - 1))}
+                        disabled={playersPage === 1}
+                        aria-label="Previous player page"
+                      >
+                        Previous
+                      </button>
+                      <span>Page {playersPage} of {totalPlayerPages}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPlayersPage((page) => Math.min(totalPlayerPages, page + 1))}
+                        disabled={playersPage === totalPlayerPages}
+                        aria-label="Next player page"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </nav>
                 )}
               </section>
             </div>
@@ -916,6 +1088,186 @@ function App() {
   );
 }
 
+function PlayerQrPanel({ checkedInCount, dataUrl, error, shareUrl }) {
+  return (
+    <section className="panel player-qr-panel">
+      <div className="organizer-heading">
+        <div>
+          <p className="eyebrow">PLAYER ACCESS</p>
+          <h2>Player QR</h2>
+          <p>Scan to view standings and active courts.</p>
+        </div>
+        <span className="organizer-icon" aria-hidden="true">▦</span>
+      </div>
+      {error ? (
+        <p className="player-qr-message player-qr-error" role="alert">{error}</p>
+      ) : checkedInCount === 0 ? (
+        <p className="player-qr-message">Check in players to create a shareable player view.</p>
+      ) : dataUrl ? (
+        <div className="player-qr-content">
+          <img src={dataUrl} alt="QR code for the checked-in players' standings and active courts" />
+          <div className="player-qr-details">
+            <p>
+              Includes checked-in players only. Anyone with this QR or link can view the snapshot.
+              Share a fresh QR after games or standings change.
+            </p>
+            <a className="button button-outline player-qr-preview" href={shareUrl} target="_blank" rel="noreferrer">
+              Preview player view
+            </a>
+          </div>
+        </div>
+      ) : (
+        <p className="player-qr-message" role="status">Preparing the player QR code…</p>
+      )}
+    </section>
+  );
+}
+
+function PlayerSnapshotPage({ snapshot, error }) {
+  const [theme] = useState(() => {
+    try {
+      const preference = localStorage.getItem(THEME_STORAGE_KEY);
+      if (preference === "light" || preference === "dark") return preference;
+    } catch (storageError) {
+      console.error("Could not load the viewer theme preference.", storageError);
+    }
+    return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
+  });
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  if (error || !snapshot) {
+    return (
+      <main className="player-view-page">
+        <section className="panel player-view-error">
+          <img src="/favicon.svg" alt="" />
+          <h1>Player view unavailable</h1>
+          <p>{error || "This player view could not be opened."}</p>
+        </section>
+      </main>
+    );
+  }
+
+  const standings = [...snapshot.players].sort((a, b) => {
+    const aStats = playerStats(a);
+    const bStats = playerStats(b);
+    const primary =
+      (bStats.pointPercentage ?? -1) - (aStats.pointPercentage ?? -1) ||
+      (bStats.winPercentage ?? -1) - (aStats.winPercentage ?? -1);
+    return primary || a.name.localeCompare(b.name);
+  });
+
+  return (
+    <main className="player-view-page">
+      <div className="player-view-content">
+        <header className="player-view-header">
+          <img src="/favicon.svg" alt="" />
+          <div>
+            <p className="eyebrow">PADDLESTACKING · PLAYER VIEW</p>
+            <h1>Open play</h1>
+            <p>Standings and games for checked-in players.</p>
+          </div>
+          <div className="player-view-organizer">
+            <span>ORGANIZED BY</span>
+            <strong>{snapshot.organizerName}</strong>
+          </div>
+          <p className="player-view-timestamp">
+            Snapshot from {new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(snapshot.generatedAt))}
+          </p>
+        </header>
+
+        <section className="panel player-view-section">
+          <div className="section-heading">
+            <div>
+              <h2>Who's playing <span className="subtle-count">{snapshot.courts.length * 4}</span></h2>
+              <p>Active court assignments at the time this QR was created.</p>
+            </div>
+          </div>
+          {snapshot.courts.length ? (
+            <div className="player-view-courts">
+              {snapshot.courts.map((court, index) => (
+                <article className="player-view-court" key={`${court.name}-${index}`}>
+                  <div className="player-view-court-heading">
+                    <h3>{court.name}</h3>
+                    <span>
+                      {court.scoreOne || court.scoreTwo
+                        ? `${court.scoreOne || "0"} – ${court.scoreTwo || "0"}`
+                        : "In progress"}
+                    </span>
+                  </div>
+                  {court.teams.map((team, teamIndex) => (
+                    <div className="player-view-team" key={`${court.name}-team-${teamIndex}`}>
+                      <span>TEAM {teamIndex === 0 ? "A" : "B"}</span>
+                      <strong>{team.join(" · ")}</strong>
+                    </div>
+                  ))}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="player-view-empty">No games are currently in progress.</p>
+          )}
+        </section>
+
+        <section className="panel player-view-section">
+          <div className="section-heading">
+            <div>
+              <h2>Player standings <span className="subtle-count">{standings.length}</span></h2>
+              <p>Only players checked in when this QR snapshot was made are shown.</p>
+            </div>
+          </div>
+          {standings.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>RANK</th><th>PLAYER</th><th>STATUS</th><th>GAMES</th>
+                    <th>W–L</th><th>POINTS</th><th>POINT %</th><th>WIN %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {standings.map((player, index) => {
+                    const stats = playerStats(player);
+                    return (
+                      <tr key={`${player.name}-${index}`}>
+                        <td>{String(index + 1).padStart(2, "0")}</td>
+                        <td>
+                          <div className="table-player">
+                            <PlayerAvatar name={player.name} small />
+                            <strong>{player.name}</strong>
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`status-tag ${player.isPlaying ? "playing" : "waiting"}`}>
+                            {player.isPlaying ? "Playing" : "Checked in"}
+                          </span>
+                        </td>
+                        <td>{stats.games}</td>
+                        <td>{player.wins}–{player.losses}</td>
+                        <td>{player.pointsFor}–{player.pointsAgainst}</td>
+                        <td>{stats.pointPercentage === null ? "—" : percent(stats.pointPercentage)}</td>
+                        <td>{stats.winPercentage === null ? "—" : percent(stats.winPercentage)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="player-view-empty">No players were checked in when this snapshot was made.</p>
+          )}
+        </section>
+
+        <p className="player-view-disclaimer">
+          Read-only snapshot. Rescan the latest QR to see updated games and standings.
+        </p>
+      </div>
+    </main>
+  );
+}
+
 function CourtCard({ court, index, players, scoreOne, scoreTwo, canStart, onStart, onFinish, onScoreChange, onRemove }) {
   const isPlaying = players.length === 4;
 
@@ -981,7 +1333,19 @@ function CourtCard({ court, index, players, scoreOne, scoreTwo, canStart, onStar
 }
 
 function StandbyPanel({ players, courts, onViewPlayers }) {
+  const [queuePage, setQueuePage] = useState(1);
   const openCourts = courts.filter((court) => !court.playerIds.length).length;
+  const totalQueuePages = Math.max(1, Math.ceil(players.length / QUEUE_PAGE_SIZE));
+  const currentQueuePage = Math.min(queuePage, totalQueuePages);
+  const queueStartIndex = (currentQueuePage - 1) * QUEUE_PAGE_SIZE;
+  const visibleQueuePlayers = players.slice(queueStartIndex, queueStartIndex + QUEUE_PAGE_SIZE);
+  const firstQueuePosition = queueStartIndex + 1;
+  const lastQueuePosition = Math.min(queueStartIndex + QUEUE_PAGE_SIZE, players.length);
+
+  useEffect(() => {
+    setQueuePage((page) => Math.min(page, totalQueuePages));
+  }, [totalQueuePages]);
+
   return (
     <aside className="standby-panel panel">
       <div className="standby-heading">
@@ -996,19 +1360,51 @@ function StandbyPanel({ players, courts, onViewPlayers }) {
         <span>{openCourts} courts open</span>
       </div>
       {players.length ? (
-        <div className="queue-list">
-          {players.map((player, index) => (
-            <div className="queue-row" key={player.id}>
-              <span className="queue-position">{String(index + 1).padStart(2, "0")}</span>
-              <PlayerAvatar name={player.name} small />
-              <div className="queue-player">
-                <strong>{player.name}</strong>
-                <span>Level {player.skill}</span>
+        <>
+          <div className="queue-list">
+            {visibleQueuePlayers.map((player, index) => {
+              const position = firstQueuePosition + index;
+              return (
+                <div className="queue-row" key={player.id}>
+                  <span className="queue-position">{String(position).padStart(2, "0")}</span>
+                  <PlayerAvatar name={player.name} small />
+                  <div className="queue-player">
+                    <strong>{player.name}</strong>
+                    <span>Level {player.skill}</span>
+                  </div>
+                  {position <= QUEUE_PAGE_SIZE && <span className="up-next">UP NEXT</span>}
+                </div>
+              );
+            })}
+          </div>
+          {totalQueuePages > 1 && (
+            <nav className="queue-pagination roster-pagination" aria-label="Standby queue pages">
+              <div className="roster-pagination-controls">
+                <button
+                  type="button"
+                  aria-label="Previous queue page"
+                  onClick={() => setQueuePage((page) => Math.max(1, page - 1))}
+                  disabled={currentQueuePage === 1}
+                >
+                  Previous
+                </button>
+                <span>
+                  {firstQueuePosition === lastQueuePosition
+                    ? `Player ${firstQueuePosition} of ${players.length}`
+                    : `Players ${firstQueuePosition}-${lastQueuePosition} of ${players.length}`}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next queue page"
+                  onClick={() => setQueuePage((page) => Math.min(totalQueuePages, page + 1))}
+                  disabled={currentQueuePage === totalQueuePages}
+                >
+                  Next
+                </button>
               </div>
-              {index < 4 && <span className="up-next">UP NEXT</span>}
-            </div>
-          ))}
-        </div>
+            </nav>
+          )}
+        </>
       ) : (
         <div className="queue-empty">
           <span className="queue-empty-icon">⌁</span>
