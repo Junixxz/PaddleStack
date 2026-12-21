@@ -1323,7 +1323,7 @@ function PlayerSnapshotPage({ snapshot, error }) {
           )}
         </section>
 
-        <section className="panel player-view-section">
+        <section className="panel player-view-section player-view-standings">
           <div className="section-heading">
             <div>
               <h2>Player standings <span className="subtle-count">{standings.length}</span></h2>
