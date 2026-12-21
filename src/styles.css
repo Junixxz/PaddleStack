@@ -75,7 +75,19 @@ button:disabled { cursor: not-allowed; }
 .nav-item.selected { color: var(--green-dark); background: #edf6f0; }
 .nav-icon { display: inline-grid; place-items: center; width: 20px; font-size: 17px; }
 .nav-count { margin-left: auto; min-width: 22px; padding: 3px 6px; border-radius: 10px; background: #fff; color: #718078; text-align: center; font-size: 10px; }
-.sidebar-footer { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 13px 10px 4px; border-top: 1px solid var(--line); }
+.theme-control { margin-top: auto; padding: 13px 0 10px; border-top: 1px solid var(--line); }
+.theme-control-heading { margin: 0 10px 8px; display: flex; align-items: center; justify-content: space-between; }
+.theme-control-heading strong { color: #68756e; font-size: 10px; }
+.theme-control-heading span { color: var(--muted); font-size: 9px; text-transform: capitalize; }
+.theme-toggle { width: 100%; min-height: 36px; padding: 0 10px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 7px; color: #536159; background: #fff; text-align: left; font-size: 10px; font-weight: 600; }
+.theme-icon { width: 16px; text-align: center; font-size: 13px; }
+.theme-switch-track { width: 28px; height: 16px; margin-left: auto; padding: 2px; display: flex; align-items: center; border-radius: 10px; background: #dce3dd; transition: background .15s ease; }
+.theme-switch-track span { width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s ease; }
+.theme-toggle-dark .theme-switch-track { background: var(--green); }
+.theme-toggle-dark .theme-switch-track span { transform: translateX(12px); }
+.system-theme-button { margin: 8px 0 0 10px; padding: 0; border: 0; color: var(--green-dark); background: transparent; font-size: 9px; font-weight: 600; }
+.mobile-theme-toggle { display: none; width: 30px; height: 30px; place-items: center; border: 1px solid var(--line); border-radius: 50%; color: var(--ink); background: var(--surface); font-size: 14px; }
+.sidebar-footer { margin-top: 0; display: flex; align-items: center; gap: 10px; padding: 13px 10px 4px; border-top: 1px solid var(--line); }
 .online-dot { width: 7px; height: 7px; display: inline-block; flex: 0 0 auto; border-radius: 50%; background: #55b87f; }
 .sidebar-footer div { display: grid; gap: 3px; }
 .sidebar-footer strong { font-size: 11px; font-weight: 700; }
@@ -273,7 +285,7 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 @media (max-width: 780px) {
   .sidebar { inset: auto 0 0; width: auto; height: 66px; padding: 5px 10px max(5px, env(safe-area-inset-bottom)); flex-direction: row; align-items: center; border-top: 1px solid var(--line); border-right: 0; }
   .brand { display: none; }
-  .venue-label, .sidebar-footer { display: none; }
+  .venue-label, .sidebar-footer, .theme-control { display: none; }
   .main-nav { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
   .nav-item { height: 49px; padding: 4px; flex-direction: column; justify-content: center; gap: 2px; font-size: 9px; }
   .nav-icon { height: 20px; font-size: 16px; }
@@ -296,6 +308,7 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
   .add-court-form input { width: 90px; }
   .section-heading { align-items: flex-start; }
   .standings-heading { flex-direction: column; }
+  .mobile-theme-toggle { display: grid; }
 }
 @media (max-width: 480px) {
   .court-grid { grid-template-columns: 1fr; }
@@ -312,4 +325,138 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
   .page-footer { gap: 10px; flex-direction: column; }
   .topbar-right { gap: 8px; }
   .today-date { font-size: 9px; }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #e4ece6;
+  background: #111713;
+  --green: #70c18f;
+  --green-dark: #86d3a2;
+  --ink: #e4ece6;
+  --muted: #9caaa1;
+  --line: #2d3a32;
+  --surface: #1b241e;
+}
+:root[data-theme="dark"] body { color: #e4ece6; background: #111713; }
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .court-card,
+:root[data-theme="dark"] .panel,
+:root[data-theme="dark"] .button-light,
+:root[data-theme="dark"] .button-outline,
+:root[data-theme="dark"] .reset-button,
+:root[data-theme="dark"] .theme-toggle,
+:root[data-theme="dark"] .add-court-form input,
+:root[data-theme="dark"] .checkin-form input,
+:root[data-theme="dark"] .checkin-form select,
+:root[data-theme="dark"] .partner-select,
+:root[data-theme="dark"] .score-form input { color: #e4ece6; background: #1b241e; border-color: #2d3a32; }
+:root[data-theme="dark"] .sidebar { border-right-color: #2d3a32; }
+:root[data-theme="dark"] .brand,
+:root[data-theme="dark"] .nav-item:hover,
+:root[data-theme="dark"] .nav-item.selected,
+:root[data-theme="dark"] .table-player,
+:root[data-theme="dark"] .table-player strong,
+:root[data-theme="dark"] .court-title-wrap h3,
+:root[data-theme="dark"] .empty-card h3,
+:root[data-theme="dark"] .standby-title,
+:root[data-theme="dark"] .queue-empty strong,
+:root[data-theme="dark"] .leaders-heading h2,
+:root[data-theme="dark"] .leaderboard-name,
+:root[data-theme="dark"] .sidebar-footer strong,
+:root[data-theme="dark"] .team-player { color: #e4ece6; }
+:root[data-theme="dark"] .nav-item { color: #a4b0a7; }
+:root[data-theme="dark"] .nav-item:hover { background: #222e26; }
+:root[data-theme="dark"] .nav-item.selected { color: #9be0b2; background: #243a2c; }
+:root[data-theme="dark"] .nav-count,
+:root[data-theme="dark"] .subtle-count,
+:root[data-theme="dark"] .court-number,
+:root[data-theme="dark"] .versus { color: #b7c3ba; background: #29352d; }
+:root[data-theme="dark"] .active-number { color: #9be0b2; background: #263d2e; }
+:root[data-theme="dark"] .topbar { background: rgba(27,36,30,.94); }
+:root[data-theme="dark"] .live-pill { color: #91d6a8; border-color: #31523c; }
+:root[data-theme="dark"] .live-pill span { box-shadow: 0 0 0 3px #263b2d; }
+:root[data-theme="dark"] .page-description,
+:root[data-theme="dark"] .section-heading p,
+:root[data-theme="dark"] .panel-heading p,
+:root[data-theme="dark"] .breadcrumb,
+:root[data-theme="dark"] .today-date,
+:root[data-theme="dark"] .theme-control-heading strong,
+:root[data-theme="dark"] .checkin-form label,
+:root[data-theme="dark"] .roster-name strong { color: #aebbb2; }
+:root[data-theme="dark"] .theme-control,
+:root[data-theme="dark"] .sidebar-footer,
+:root[data-theme="dark"] .roster-list,
+:root[data-theme="dark"] .roster-row,
+:root[data-theme="dark"] .score-form,
+:root[data-theme="dark"] .queue-summary,
+:root[data-theme="dark"] .standings-footnote,
+:root[data-theme="dark"] .leaderboard-group + .leaderboard-group,
+:root[data-theme="dark"] td { border-color: #2d3a32; }
+:root[data-theme="dark"] .theme-toggle { color: #dbe5de; }
+:root[data-theme="dark"] .theme-switch-track { background: #46534a; }
+:root[data-theme="dark"] .theme-toggle-dark .theme-switch-track { background: var(--green); }
+:root[data-theme="dark"] .system-theme-button { color: #91d6a8; }
+:root[data-theme="dark"] .court-active { border-color: #355640; }
+:root[data-theme="dark"] .court-illustration,
+:root[data-theme="dark"] .empty-icon,
+:root[data-theme="dark"] .checkin-icon,
+:root[data-theme="dark"] .queue-empty-icon { color: #9bd9ab; background: #26382b; border-color: #354c3b; }
+:root[data-theme="dark"] .court-illustration { background: linear-gradient(90deg, transparent 49%, #354c3b 49%, #354c3b 51%, transparent 51%), #202d24; }
+:root[data-theme="dark"] .court-illustration span { border-color: #45604a; }
+:root[data-theme="dark"] .court-empty p,
+:root[data-theme="dark"] .team-label,
+:root[data-theme="dark"] .score-form label span,
+:root[data-theme="dark"] .score-hint,
+:root[data-theme="dark"] .queue-position,
+:root[data-theme="dark"] .queue-player span,
+:root[data-theme="dark"] .standby-heading p,
+:root[data-theme="dark"] .leaders-heading p,
+:root[data-theme="dark"] .leaderboard-group h3,
+:root[data-theme="dark"] .leaderboard-empty,
+:root[data-theme="dark"] .page-footer,
+:root[data-theme="dark"] .brand-subtitle,
+:root[data-theme="dark"] .sidebar-footer div span { color: #95a39a; }
+:root[data-theme="dark"] .queue-player strong,
+:root[data-theme="dark"] .partner-select { color: #dce5de; }
+:root[data-theme="dark"] .queue-row { border-color: #29362e; }
+:root[data-theme="dark"] .button-light:hover:not(:disabled),
+:root[data-theme="dark"] .button-outline:hover { background: #25332a; border-color: #45634d; }
+:root[data-theme="dark"] .button-light:disabled,
+:root[data-theme="dark"] .partner-select:disabled { color: #7d8b81; background: #202a23; }
+:root[data-theme="dark"] .button-primary { color: #102017; background: #70c18f; }
+:root[data-theme="dark"] .button-primary:hover { background: #86d3a2; }
+:root[data-theme="dark"] .reset-button { color: #e29b8c; border-color: #573c37; background: #2b211f; }
+:root[data-theme="dark"] .reset-button:hover { background: #382724; border-color: #765047; }
+:root[data-theme="dark"] .notice { color: #e4d59b; border-color: #544a2e; background: #2b281c; }
+:root[data-theme="dark"] .error-notice { color: #efaa98; border-color: #583b34; background: #2d211e; }
+:root[data-theme="dark"] .status-tag.waiting,
+:root[data-theme="dark"] .queue-count { color: #e1ba7d; background: #393022; }
+:root[data-theme="dark"] .status-tag.playing { color: #9bd9ab; background: #26382b; }
+:root[data-theme="dark"] .status-tag.checked-out { color: #a3ada6; background: #29322c; }
+:root[data-theme="dark"] .up-next,
+:root[data-theme="dark"] .leaders-badge { color: #9bd9ab; background: #26382b; }
+:root[data-theme="dark"] .avatar-green { color: #9bd9ab; background: #26382b; }
+:root[data-theme="dark"] .avatar-peach { color: #e5ad8f; background: #3a2d27; }
+:root[data-theme="dark"] .avatar-blue { color: #a4c4df; background: #283542; }
+:root[data-theme="dark"] .avatar-yellow { color: #e0cc8f; background: #393522; }
+:root[data-theme="dark"] .avatar-lilac { color: #c1b2e0; background: #342d40; }
+:root[data-theme="dark"] .checkin-form input::placeholder { color: #77857b; }
+:root[data-theme="dark"] thead { background: #202a23; }
+:root[data-theme="dark"] th,
+:root[data-theme="dark"] td { color: #aab7ae; }
+:root[data-theme="dark"] .table-player { color: #dce5de; }
+:root[data-theme="dark"] .metric-value,
+:root[data-theme="dark"] .leaderboard-value { color: #91d6a8; }
+:root[data-theme="dark"] .empty-card { color: #a5b1a8; border-color: #34443a; background: rgba(27,36,30,.55); }
+:root[data-theme="dark"] .score-form input { background: #151d18; }
+:root[data-theme="dark"] .add-court-form input:focus,
+:root[data-theme="dark"] .checkin-form input:focus,
+:root[data-theme="dark"] .checkin-form select:focus { box-shadow: 0 0 0 3px #294331; }
+:root[data-theme="dark"] .partner-select:focus { box-shadow: 0 0 0 2px #294331; }
+:root[data-theme="dark"] .page-footer { border-color: #2d3a32; }
+
+@media (max-width: 780px) {
+  :root[data-theme="dark"] .sidebar { background: #1b241e; border-top-color: #2d3a32; }
 }

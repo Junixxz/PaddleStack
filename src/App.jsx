@@ -1,6 +1,23 @@
-import React, { useLayoutEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 
 const STORAGE_KEY = "pickleq-open-play-v1";
+const THEME_STORAGE_KEY = "pickleq-theme-preference-v1";
+
+function readThemePreference() {
+  try {
+    const preference = localStorage.getItem(THEME_STORAGE_KEY);
+    return {
+      preference: preference === "light" || preference === "dark" ? preference : "system",
+      error: "",
+    };
+  } catch (error) {
+    console.error("Could not load the PaddleStacking theme preference.", error);
+    return {
+      preference: "system",
+      error: "Theme preference could not be loaded. Using your system setting.",
+    };
+  }
+}
 
 function createInitialState() {
   return {
@@ -107,6 +124,60 @@ function getCourtPlayers(waiting, playerById) {
   ];
 }
 
+function getEligibleCourtPlayers(waiting, playerById) {
+  const outcomes = [...new Set(waiting.map((id) => playerById.get(id)?.lastResult ?? null))];
+
+  for (const outcome of outcomes) {
+    const sameOutcome = waiting.filter(
+      (id) => (playerById.get(id)?.lastResult ?? null) === outcome,
+    );
+    if (sameOutcome.length < 4) continue;
+
+    const selected = getCourtPlayers(sameOutcome, playerById);
+    if (selected.length === 4) return selected;
+  }
+
+  return getCourtPlayers(waiting, playerById);
+}
+
+function shuffleCourtTeams(playerIds, playerById) {
+  if (playerIds.length !== 4) return playerIds;
+
+  const selectedIds = new Set(playerIds);
+  const [first, second, third, fourth] = playerIds;
+  const possibleTeams = [
+    [[first, second], [third, fourth]],
+    [[first, third], [second, fourth]],
+    [[first, fourth], [second, third]],
+  ];
+  const fixedPairs = playerIds.flatMap((id) => {
+    const partnerId = playerById.get(id)?.partnerId;
+    return partnerId && selectedIds.has(partnerId) && id < partnerId ? [[id, partnerId]] : [];
+  });
+  const validTeams = possibleTeams.filter((teams) =>
+    fixedPairs.every(([id, partnerId]) =>
+      teams.some((team) => team.includes(id) && team.includes(partnerId)),
+    ),
+  );
+  const candidates = validTeams.length ? validTeams : possibleTeams;
+  const partnerScore = (teams) =>
+    teams.reduce((score, [id, partnerId]) => {
+      const history = playerById.get(id)?.partnerHistory ?? [];
+      const reverseHistory = playerById.get(partnerId)?.partnerHistory ?? [];
+      return score + (!history.includes(partnerId) && !reverseHistory.includes(id) ? 1 : 0);
+    }, 0);
+  const highestScore = Math.max(...candidates.map(partnerScore));
+  const bestTeams = candidates.filter((teams) => partnerScore(teams) === highestScore);
+  const selectedTeams = bestTeams[Math.floor(Math.random() * bestTeams.length)];
+  const teams = selectedTeams.map((team) =>
+    Math.random() < 0.5 ? team : [...team].reverse(),
+  );
+
+  return Math.random() < 0.5
+    ? [...teams[0], ...teams[1]]
+    : [...teams[1], ...teams[0]];
+}
+
 function queuePlayerWithPartner(waiting, playerId, partnerId) {
   const queue = waiting.filter((id) => id !== playerId);
   const partnerIndex = partnerId ? queue.indexOf(partnerId) : -1;
@@ -118,15 +189,39 @@ function queuePlayerWithPartner(waiting, playerId, partnerId) {
 }
 
 function App() {
-  const [initial] = useState(readSavedState);
+  const [initial] = useState(() => {
+    const savedState = readSavedState();
+    const theme = readThemePreference();
+    return {
+      ...savedState,
+      themePreference: theme.preference,
+      error: savedState.error || theme.error,
+    };
+  });
   const [session, setSession] = useState(initial.state);
   const [storageError, setStorageError] = useState(initial.error);
+  const [themePreference, setThemePreference] = useState(initial.themePreference);
+  const [systemTheme, setSystemTheme] = useState(() =>
+    window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light",
+  );
   const [activeTab, setActiveTab] = useState("Courts");
   const [playerName, setPlayerName] = useState("");
   const [playerSkill, setPlayerSkill] = useState("3.0");
   const [formError, setFormError] = useState("");
   const [standingsSort, setStandingsSort] = useState("points");
   const [courtName, setCourtName] = useState("");
+  const activeTheme = themePreference === "system" ? systemTheme : themePreference;
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateSystemTheme = (event) => setSystemTheme(event.matches ? "dark" : "light");
+    mediaQuery.addEventListener("change", updateSystemTheme);
+    return () => mediaQuery.removeEventListener("change", updateSystemTheme);
+  }, []);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = activeTheme;
+  }, [activeTheme]);
 
   useLayoutEffect(() => {
     try {
@@ -149,6 +244,17 @@ function App() {
   const availableWaiting = session.waiting.filter(
     (id) => playerById.get(id)?.checkedIn && !playingIds.has(id),
   );
+
+  function chooseTheme(preference) {
+    setThemePreference(preference);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, preference);
+    } catch (error) {
+      console.error("Could not save the PaddleStacking theme preference.", error);
+      setStorageError("Theme preference could not be saved. Check your browser storage settings.");
+    }
+  }
+
   function addPlayer(event) {
     event.preventDefault();
     const name = playerName.trim();
@@ -178,6 +284,7 @@ function App() {
           pointsFor: 0,
           pointsAgainst: 0,
           partnerId: null,
+          partnerHistory: [],
         };
 
     setSession((current) => {
@@ -261,7 +368,10 @@ function App() {
   }
 
   function sendNextToCourt(courtId) {
-    const selected = getCourtPlayers(availableWaiting, playerById);
+    const selected = shuffleCourtTeams(
+      getEligibleCourtPlayers(availableWaiting, playerById),
+      playerById,
+    );
     if (selected.length !== 4) return;
     setSession((current) => ({
       ...current,
@@ -324,23 +434,33 @@ function App() {
         current.players.some((player) => player.id === id && player.checkedIn),
       );
       const queue = [...current.waiting, ...finishedPlayerIds];
-      const nextPlayers = getCourtPlayers(queue, new Map(current.players.map((player) => [player.id, player])));
+      const players = current.players.map((player) => {
+        if (!court.playerIds.includes(player.id)) return player;
+        const leftSide = leftTeam.includes(player.id);
+        const won = winners.includes(player.id);
+        const teammateId = leftSide
+          ? leftTeam.find((id) => id !== player.id)
+          : rightTeam.find((id) => id !== player.id);
+        const partnerHistory = player.partnerHistory ?? [];
+        return {
+          ...player,
+          wins: player.wins + (won ? 1 : 0),
+          losses: player.losses + (won ? 0 : 1),
+          pointsFor: player.pointsFor + (leftSide ? leftScore : rightScore),
+          pointsAgainst: player.pointsAgainst + (leftSide ? rightScore : leftScore),
+          lastResult: won ? "win" : "loss",
+          partnerHistory: teammateId && !partnerHistory.includes(teammateId)
+            ? [...partnerHistory, teammateId]
+            : partnerHistory,
+        };
+      });
+      const playerById = new Map(players.map((player) => [player.id, player]));
+      const nextPlayers = shuffleCourtTeams(getEligibleCourtPlayers(queue, playerById), playerById);
       const nextPlayerIds = new Set(nextPlayers);
 
       return {
         ...current,
-        players: current.players.map((player) => {
-          if (!court.playerIds.includes(player.id)) return player;
-          const leftSide = leftTeam.includes(player.id);
-          const won = winners.includes(player.id);
-          return {
-            ...player,
-            wins: player.wins + (won ? 1 : 0),
-            losses: player.losses + (won ? 0 : 1),
-            pointsFor: player.pointsFor + (leftSide ? leftScore : rightScore),
-            pointsAgainst: player.pointsAgainst + (leftSide ? rightScore : leftScore),
-          };
-        }),
+        players,
         waiting: nextPlayers.length ? queue.filter((id) => !nextPlayerIds.has(id)) : queue,
         courts: current.courts.map((item) =>
           item.id === courtId
@@ -443,6 +563,29 @@ function App() {
             </button>
           ))}
         </nav>
+        <div className="theme-control">
+          <div className="theme-control-heading">
+            <strong>Appearance</strong>
+            <span>{themePreference === "system" ? "System" : `${activeTheme} mode`}</span>
+          </div>
+          <button
+            className={`theme-toggle ${activeTheme === "dark" ? "theme-toggle-dark" : ""}`}
+            type="button"
+            role="switch"
+            aria-checked={activeTheme === "dark"}
+            aria-label={`Switch to ${activeTheme === "dark" ? "light" : "dark"} mode`}
+            onClick={() => chooseTheme(activeTheme === "dark" ? "light" : "dark")}
+          >
+            <span className="theme-icon" aria-hidden="true">{activeTheme === "dark" ? "☾" : "☀"}</span>
+            <span>{activeTheme === "dark" ? "Dark mode" : "Light mode"}</span>
+            <span className="theme-switch-track" aria-hidden="true"><span /></span>
+          </button>
+          {themePreference !== "system" && (
+            <button className="system-theme-button" type="button" onClick={() => chooseTheme("system")}>
+              Use system preference
+            </button>
+          )}
+        </div>
         <div className="sidebar-footer">
           <span className="online-dot" />
           <div>
@@ -456,6 +599,14 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb">Open play <span>/</span> Today</div>
           <div className="topbar-right">
+            <button
+              className="mobile-theme-toggle"
+              type="button"
+              aria-label={`Switch to ${activeTheme === "dark" ? "light" : "dark"} mode`}
+              onClick={() => chooseTheme(activeTheme === "dark" ? "light" : "dark")}
+            >
+              <span aria-hidden="true">{activeTheme === "dark" ? "☾" : "☀"}</span>
+            </button>
             <span className="live-pill"><span /> SESSION LIVE</span>
             <span className="today-date">{new Intl.DateTimeFormat("en", {
               month: "short",
@@ -524,7 +675,7 @@ function App() {
                         players={court.playerIds.map((id) => playerById.get(id)).filter(Boolean)}
                         scoreOne={court.scoreOne ?? ""}
                         scoreTwo={court.scoreTwo ?? ""}
-                        canStart={getCourtPlayers(availableWaiting, playerById).length === 4}
+                        canStart={getEligibleCourtPlayers(availableWaiting, playerById).length === 4}
                         onStart={() => sendNextToCourt(court.id)}
                         onFinish={(left, right) => finishGame(court.id, left, right)}
                         onScoreChange={(field, value) => updateCourtScore(court.id, field, value)}
@@ -797,7 +948,7 @@ function StandbyPanel({ players, courts, onViewPlayers }) {
       <div className="standby-heading">
         <div>
           <div className="standby-title"><span className="standby-dot" /> Standby queue</div>
-          <p>Finished players rejoin at the back; the next four go to court.</p>
+          <p>Same-result players are grouped when possible; teammates rotate unless fixed.</p>
         </div>
         <span className="queue-count">{players.length}</span>
       </div>
