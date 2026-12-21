@@ -68,45 +68,106 @@ function readSavedState() {
 }
 
 function createPlayerViewUrl(session) {
-  const checkedInIds = new Set(
-    session.players.filter((player) => player.checkedIn).map((player) => player.id),
-  );
-  const players = session.players
-    .filter((player) => player.checkedIn)
-    .map((player) => ({
-      name: player.name,
-      skill: player.skill,
-      wins: player.wins,
-      losses: player.losses,
-      pointsFor: player.pointsFor,
-      pointsAgainst: player.pointsAgainst,
-      isPlaying: session.courts.some((court) => court.playerIds.includes(player.id)),
-    }));
-  const playerById = new Map(session.players.map((player) => [player.id, player]));
+  const checkedInPlayers = session.players.filter((player) => player.checkedIn);
+  const checkedInIds = new Set(checkedInPlayers.map((player) => player.id));
+  const playerIndexById = new Map(checkedInPlayers.map((player, index) => [player.id, index]));
   const snapshot = {
-    organizerName: session.organizerName?.trim() || "Organizer not specified",
-    generatedAt: Date.now(),
-    players,
-    courts: session.courts
+    v: 2,
+    o: session.organizerName?.trim() || "Organizer not specified",
+    t: Date.now(),
+    p: checkedInPlayers.map((player) => [
+      player.name,
+      player.skill,
+      player.wins,
+      player.losses,
+      player.pointsFor,
+      player.pointsAgainst,
+      session.courts.some((court) => court.playerIds.includes(player.id)) ? 1 : 0,
+    ]),
+    c: session.courts
       .filter(
         (court) =>
           court.playerIds.length === 4 &&
           court.playerIds.every((id) => checkedInIds.has(id)),
       )
-      .map((court) => ({
-        name: court.name,
-        teams: [
-          court.playerIds.slice(0, 2).map((id) => playerById.get(id)?.name ?? ""),
-          court.playerIds.slice(2, 4).map((id) => playerById.get(id)?.name ?? ""),
-        ],
-        scoreOne: court.scoreOne ?? "",
-        scoreTwo: court.scoreTwo ?? "",
-      })),
+      .map((court) => [
+        court.name,
+        court.playerIds.map((id) => playerIndexById.get(id)),
+        court.scoreOne ?? "",
+        court.scoreTwo ?? "",
+      ]),
   };
   const compressed = LZString.compressToEncodedURIComponent(JSON.stringify(snapshot));
   const url = new URL(window.location.href);
   url.hash = `player-view=${compressed}`;
   return url.toString();
+}
+
+function expandCompactPlayerViewSnapshot(snapshot) {
+  if (snapshot?.v !== 2) return snapshot;
+  if (
+    typeof snapshot.o !== "string" ||
+    !Number.isFinite(snapshot.t) ||
+    !Array.isArray(snapshot.p) ||
+    !Array.isArray(snapshot.c)
+  ) {
+    return null;
+  }
+
+  const players = snapshot.p.map((player) => {
+    if (
+      !Array.isArray(player) ||
+      player.length !== 7 ||
+      typeof player[0] !== "string" ||
+      typeof player[1] !== "string" ||
+      !player.slice(2, 6).every((value) => Number.isFinite(value)) ||
+      (player[6] !== 0 && player[6] !== 1)
+    ) {
+      return null;
+    }
+
+    return {
+      name: player[0],
+      skill: player[1],
+      wins: player[2],
+      losses: player[3],
+      pointsFor: player[4],
+      pointsAgainst: player[5],
+      isPlaying: player[6] === 1,
+    };
+  });
+  if (players.some((player) => !player)) return null;
+
+  const courts = snapshot.c.map((court) => {
+    if (
+      !Array.isArray(court) ||
+      court.length !== 4 ||
+      typeof court[0] !== "string" ||
+      !Array.isArray(court[1]) ||
+      court[1].length !== 4 ||
+      !court[1].every((index) => Number.isInteger(index) && index >= 0 && index < players.length) ||
+      typeof court[2] !== "string" ||
+      typeof court[3] !== "string"
+    ) {
+      return null;
+    }
+
+    const names = court[1].map((index) => players[index].name);
+    return {
+      name: court[0],
+      teams: [names.slice(0, 2), names.slice(2, 4)],
+      scoreOne: court[2],
+      scoreTwo: court[3],
+    };
+  });
+  if (courts.some((court) => !court)) return null;
+
+  return {
+    organizerName: snapshot.o,
+    generatedAt: snapshot.t,
+    players,
+    courts,
+  };
 }
 
 function isValidPlayerViewSnapshot(snapshot) {
@@ -149,7 +210,7 @@ function readPlayerView() {
     const compressed = decodeURIComponent(window.location.hash.slice(prefix.length));
     const json = LZString.decompressFromEncodedURIComponent(compressed);
     if (!json) throw new Error("The shared player view is empty.");
-    const snapshot = JSON.parse(json);
+    const snapshot = expandCompactPlayerViewSnapshot(JSON.parse(json));
     if (!isValidPlayerViewSnapshot(snapshot)) {
       throw new Error("The shared player view has an unexpected format.");
     }
