@@ -334,6 +334,9 @@ function OrganizerApp() {
   const [playerQrData, setPlayerQrData] = useState("");
   const [playerQrError, setPlayerQrError] = useState("");
   const activeTheme = themePreference === "system" ? systemTheme : themePreference;
+  const isLocalAddress = ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].includes(
+    window.location.hostname.toLowerCase(),
+  );
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -379,7 +382,7 @@ function OrganizerApp() {
 
     if (!activeCount) return () => { cancelled = true; };
 
-    QRCode.toDataURL(playerViewUrl, { errorCorrectionLevel: "M", margin: 1, width: 220 })
+    QRCode.toDataURL(playerViewUrl, { errorCorrectionLevel: "L", margin: 4, width: 320 })
       .then((dataUrl) => {
         if (!cancelled) setPlayerQrData(dataUrl);
       })
@@ -920,6 +923,7 @@ function OrganizerApp() {
                   checkedInCount={activeCount}
                   dataUrl={playerQrData}
                   error={playerQrError}
+                  isLocalAddress={isLocalAddress}
                   shareUrl={playerViewUrl}
                 />
               </div>
@@ -1088,14 +1092,14 @@ function OrganizerApp() {
   );
 }
 
-function PlayerQrPanel({ checkedInCount, dataUrl, error, shareUrl }) {
+function PlayerQrPanel({ checkedInCount, dataUrl, error, isLocalAddress, shareUrl }) {
   return (
     <section className="panel player-qr-panel">
       <div className="organizer-heading">
         <div>
           <p className="eyebrow">PLAYER ACCESS</p>
-          <h2>Player QR</h2>
-          <p>Scan to view standings and active courts.</p>
+          <h2>Player Preview QR</h2>
+          <p>Scan, then tap the link to open the player preview.</p>
         </div>
         <span className="organizer-icon" aria-hidden="true">▦</span>
       </div>
@@ -1111,6 +1115,11 @@ function PlayerQrPanel({ checkedInCount, dataUrl, error, shareUrl }) {
               Includes checked-in players only. Anyone with this QR or link can view the snapshot.
               Share a fresh QR after games or standings change.
             </p>
+            {isLocalAddress && (
+              <p className="player-qr-local-warning">
+                This local address only works on this computer. Use the published app address for phone scans.
+              </p>
+            )}
             <a className="button button-outline player-qr-preview" href={shareUrl} target="_blank" rel="noreferrer">
               Preview player view
             </a>

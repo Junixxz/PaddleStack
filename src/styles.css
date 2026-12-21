@@ -245,10 +245,11 @@ h1 { margin-bottom: 6px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .organizer-field input:focus { border-color: #69a985; box-shadow: 0 0 0 3px #e8f4ec; }
 .organizer-field input::placeholder { color: #b0b9b2; }
 .player-qr-panel { flex: 1; padding: 20px; }
-.player-qr-content { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: center; gap: 13px; }
-.player-qr-content img { width: 128px; height: 128px; padding: 5px; border: 1px solid #e3e9e2; border-radius: 7px; background: #fff; }
+.player-qr-content { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 13px; }
+.player-qr-content img { width: 140px; height: 140px; padding: 4px; border: 1px solid #e3e9e2; border-radius: 7px; background: #fff; }
 .player-qr-details { display: grid; align-content: center; justify-items: start; gap: 10px; }
 .player-qr-content p, .player-qr-message { margin: 0; color: #7d8981; font-size: 10px; line-height: 1.6; }
+.player-qr-content .player-qr-local-warning { padding: 7px; border-radius: 5px; color: #8d612e; background: #fbf3e8; }
 .player-qr-preview { max-width: 100%; text-decoration: none; }
 .player-qr-error { color: #a14c39; }
 .roster-panel { min-height: 250px; padding: 20px; display: flex; flex-direction: column; }
@@ -502,6 +503,7 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 :root[data-theme="dark"] .player-qr-content p,
 :root[data-theme="dark"] .player-qr-message { color: #aebbb2; }
 :root[data-theme="dark"] .player-qr-error { color: #efaa98; }
+:root[data-theme="dark"] .player-qr-content .player-qr-local-warning { color: #e1ba7d; background: #393022; }
 
 .player-view-page { min-height: 100vh; padding: 30px 20px; color: var(--ink); background: #f5f7f2; }
 .player-view-content { width: min(100%, 980px); margin: 0 auto; display: grid; gap: 17px; }
