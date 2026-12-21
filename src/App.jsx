@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import LZString from "lz-string";
 import QRCode from "qrcode";
 
@@ -394,6 +394,8 @@ function OrganizerApp() {
   const [courtName, setCourtName] = useState("");
   const [playerQrData, setPlayerQrData] = useState("");
   const [playerQrError, setPlayerQrError] = useState("");
+  const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
+  const resetDialogRef = useRef(null);
   const activeTheme = themePreference === "system" ? systemTheme : themePreference;
   const isLocalAddress = ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].includes(
     window.location.hostname.toLowerCase(),
@@ -409,6 +411,13 @@ function OrganizerApp() {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = activeTheme;
   }, [activeTheme]);
+
+  useEffect(() => {
+    const dialog = resetDialogRef.current;
+    if (!dialog) return;
+    if (isResetDialogOpen && !dialog.open) dialog.showModal();
+    if (!isResetDialogOpen && dialog.open) dialog.close();
+  }, [isResetDialogOpen]);
 
   useLayoutEffect(() => {
     try {
@@ -684,19 +693,16 @@ function OrganizerApp() {
   }
 
   function resetSession() {
-    const confirmed = window.confirm(
-      "Reset this session? All players, scores, standings, queue, and court assignments will be cleared.",
-    );
-    if (!confirmed) return;
-
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch (error) {
       console.error("Could not clear the saved PaddleStacking session.", error);
       setStorageError("Saved data could not be cleared. Check your browser storage settings.");
+      setIsResetDialogOpen(false);
       return;
     }
 
+    setIsResetDialogOpen(false);
     setSession(createInitialState());
     setActiveTab("Courts");
     setPlayerName("");
@@ -845,9 +851,35 @@ function OrganizerApp() {
                 <div><span className="stat-dot green" /><strong>{activeCount}</strong><span>checked in</span></div>
                 <div><span className="stat-dot orange" /><strong>{waitingCount}</strong><span>on standby</span></div>
               </div>
-              <button className="reset-button" type="button" onClick={resetSession}>Reset session</button>
+              <button className="reset-button" type="button" onClick={() => setIsResetDialogOpen(true)}>Reset session</button>
             </div>
           </section>
+
+          <dialog
+            ref={resetDialogRef}
+            className="reset-dialog"
+            aria-labelledby="reset-dialog-title"
+            aria-describedby="reset-dialog-description"
+            onCancel={(event) => {
+              event.preventDefault();
+              setIsResetDialogOpen(false);
+            }}
+          >
+            <div className="reset-dialog-icon" aria-hidden="true">!</div>
+            <h2 id="reset-dialog-title">Reset this session?</h2>
+            <p id="reset-dialog-description">
+              All players, scores, standings, the queue, and court assignments will be cleared.
+              This action cannot be undone.
+            </p>
+            <div className="reset-dialog-actions">
+              <button className="button button-light" type="button" onClick={() => setIsResetDialogOpen(false)}>
+                Cancel
+              </button>
+              <button className="button reset-dialog-confirm" type="button" onClick={resetSession}>
+                Reset session
+              </button>
+            </div>
+          </dialog>
 
           {storageError && <div className="notice" role="status">{storageError}</div>}
           {formError && (

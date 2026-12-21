@@ -113,6 +113,15 @@ h1 { margin-bottom: 6px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .heading-stats strong { color: var(--ink); font-size: 16px; }
 .reset-button { min-height: 32px; padding: 0 10px; border: 1px solid #ecdcd6; border-radius: 6px; color: #a45b4b; background: #fff; font-size: 9px; font-weight: 600; }
 .reset-button:hover { border-color: #dfbbb1; background: #fff8f6; }
+.reset-dialog { width: min(440px, calc(100% - 32px)); padding: 27px; border: 1px solid #e8ede7; border-radius: 14px; color: var(--ink); background: var(--surface); box-shadow: 0 24px 70px rgba(13, 27, 18, .24); }
+.reset-dialog::backdrop { background: rgba(15, 23, 18, .52); backdrop-filter: blur(3px); }
+.reset-dialog-icon { width: 40px; height: 40px; margin-bottom: 17px; display: grid; place-items: center; border-radius: 12px; color: #a45b4b; background: #fff1ed; font: 800 20px "Manrope", sans-serif; }
+.reset-dialog h2 { margin: 0 0 9px; font: 800 20px "Manrope", sans-serif; letter-spacing: -.5px; }
+.reset-dialog p { margin: 0; color: #748078; font-size: 12px; line-height: 1.65; }
+.reset-dialog-actions { margin-top: 25px; display: flex; justify-content: flex-end; gap: 9px; }
+.reset-dialog-confirm { border-color: #a74d3e; color: #fff; background: #a74d3e; }
+.reset-dialog-confirm:hover { background: #913e31; }
+.reset-dialog button:focus-visible { outline: 3px solid #8fc69f; outline-offset: 3px; }
 .stat-dot { width: 7px; height: 7px; border-radius: 50%; }
 .stat-dot.green { background: #4caf74; }
 .stat-dot.orange { background: #e6a355; }
@@ -460,6 +469,12 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 :root[data-theme="dark"] .button-primary:hover { background: #86d3a2; }
 :root[data-theme="dark"] .reset-button { color: #e29b8c; border-color: #573c37; background: #2b211f; }
 :root[data-theme="dark"] .reset-button:hover { background: #382724; border-color: #765047; }
+:root[data-theme="dark"] .reset-dialog { color: #e4ece6; border-color: #35443a; background: #1b241e; }
+:root[data-theme="dark"] .reset-dialog p { color: #a0aea5; }
+:root[data-theme="dark"] .reset-dialog-icon { color: #efaa98; background: #382724; }
+:root[data-theme="dark"] .reset-dialog-confirm { border-color: #b65b4b; color: #fff; background: #a74d3e; }
+:root[data-theme="dark"] .reset-dialog-confirm:hover { background: #bd5b4b; }
+:root[data-theme="dark"] .reset-dialog::backdrop { background: rgba(0, 0, 0, .68); }
 :root[data-theme="dark"] .notice { color: #e4d59b; border-color: #544a2e; background: #2b281c; }
 :root[data-theme="dark"] .error-notice { color: #efaa98; border-color: #583b34; background: #2d211e; }
 :root[data-theme="dark"] .status-tag.waiting,
