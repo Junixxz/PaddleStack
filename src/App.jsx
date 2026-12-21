@@ -23,6 +23,7 @@ function createInitialState() {
   return {
     players: [],
     waiting: [],
+    organizerName: "",
     courts: [
       { id: "court-1", name: "Court 1", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
       { id: "court-2", name: "Court 2", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
@@ -46,7 +47,13 @@ function readSavedState() {
       throw new Error("Saved session data has an unexpected format.");
     }
 
-    return { state: parsed, error: "" };
+    return {
+      state: {
+        ...parsed,
+        organizerName: typeof parsed.organizerName === "string" ? parsed.organizerName : "",
+      },
+      error: "",
+    };
   } catch (error) {
     console.error("Could not load the saved PaddleStacking session.", error);
     return {
@@ -650,9 +657,17 @@ function App() {
             <div className="dashboard-layout">
               <section className="content-column">
                 <div className="section-heading">
-                  <div>
-                    <h2>Courts <span className="subtle-count">{session.courts.length}</span></h2>
-                    <p>Four players make a game. Scores update standings automatically.</p>
+                  <div className="courts-title-group">
+                    <div>
+                      <h2>Courts <span className="subtle-count">{session.courts.length}</span></h2>
+                      <p>Four players make a game. Scores update standings automatically.</p>
+                    </div>
+                    {session.organizerName?.trim() && (
+                      <div className="court-organizer-badge">
+                        <span>ORGANIZED BY</span>
+                        <strong>{session.organizerName.trim()}</strong>
+                      </div>
+                    )}
                   </div>
                   <form className="add-court-form" onSubmit={addCourt}>
                     <input
@@ -704,40 +719,64 @@ function App() {
 
           {activeTab === "Players" && (
             <div className="players-layout">
-              <section className="panel checkin-panel">
-                <div className="panel-heading">
-                  <div>
-                    <p className="eyebrow">WELCOME TO THE COURT</p>
-                    <h2>Player check-in</h2>
-                    <p>Add a player to today's standby queue.</p>
+              <div className="checkin-column">
+                <section className="panel checkin-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <p className="eyebrow">WELCOME TO THE COURT</p>
+                      <h2>Player check-in</h2>
+                      <p>Add a player to today's standby queue.</p>
+                    </div>
+                    <span className="checkin-icon">＋</span>
                   </div>
-                  <span className="checkin-icon">＋</span>
-                </div>
-                <form className="checkin-form" onSubmit={addPlayer}>
-                  <label>
-                    Player name
+                  <form className="checkin-form" onSubmit={addPlayer}>
+                    <label>
+                      Player name
+                      <input
+                        value={playerName}
+                        onChange={(event) => setPlayerName(event.target.value)}
+                        placeholder="e.g. Alex Morgan"
+                        maxLength={40}
+                      />
+                    </label>
+                    <label>
+                      Skill level <span className="optional-label">optional</span>
+                      <select value={playerSkill} onChange={(event) => setPlayerSkill(event.target.value)}>
+                        <option value="2.0">2.0 · Beginner</option>
+                        <option value="2.5">2.5 · Beginner+</option>
+                        <option value="3.0">3.0 · Intermediate</option>
+                        <option value="3.5">3.5 · Intermediate+</option>
+                        <option value="4.0">4.0 · Advanced</option>
+                        <option value="4.5">4.5 · Advanced+</option>
+                        <option value="5.0">5.0 · Expert</option>
+                      </select>
+                    </label>
+                    <button className="button button-primary" type="submit">Check in player <span>→</span></button>
+                  </form>
+                </section>
+                <section className="panel organizer-panel">
+                  <div className="organizer-heading">
+                    <div>
+                      <p className="eyebrow">GAME DETAILS</p>
+                      <h2>Organizer</h2>
+                      <p>This name appears in the Courts section.</p>
+                    </div>
+                    <span className="organizer-icon" aria-hidden="true">♙</span>
+                  </div>
+                  <label className="organizer-field">
+                    Organizer name
                     <input
-                      value={playerName}
-                      onChange={(event) => setPlayerName(event.target.value)}
+                      aria-label="Game organizer name"
+                      value={session.organizerName ?? ""}
+                      onChange={(event) =>
+                        setSession((current) => ({ ...current, organizerName: event.target.value }))
+                      }
                       placeholder="e.g. Alex Morgan"
-                      maxLength={40}
+                      maxLength={50}
                     />
                   </label>
-                  <label>
-                    Skill level <span className="optional-label">optional</span>
-                    <select value={playerSkill} onChange={(event) => setPlayerSkill(event.target.value)}>
-                      <option value="2.0">2.0 · Beginner</option>
-                      <option value="2.5">2.5 · Beginner+</option>
-                      <option value="3.0">3.0 · Intermediate</option>
-                      <option value="3.5">3.5 · Intermediate+</option>
-                      <option value="4.0">4.0 · Advanced</option>
-                      <option value="4.5">4.5 · Advanced+</option>
-                      <option value="5.0">5.0 · Expert</option>
-                    </select>
-                  </label>
-                  <button className="button button-primary" type="submit">Check in player <span>→</span></button>
-                </form>
-              </section>
+                </section>
+              </div>
               <section className="panel roster-panel">
                 <div className="section-heading roster-heading">
                   <div>

@@ -123,6 +123,10 @@ h1 { margin-bottom: 6px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .content-column { min-width: 0; }
 .sidebar-column { min-width: 0; display: grid; gap: 15px; }
 .section-heading { margin-bottom: 15px; display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.courts-title-group { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.court-organizer-badge { min-width: 120px; padding: 6px 9px; display: grid; gap: 2px; border: 1px solid #dcebe0; border-radius: 6px; background: #f3f8f3; }
+.court-organizer-badge span { color: #82948a; font-size: 7px; font-weight: 700; letter-spacing: .6px; }
+.court-organizer-badge strong { overflow: hidden; color: #3d6950; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .section-heading h2, .panel h2 { margin: 0 0 5px; font: 700 16px "Manrope", sans-serif; letter-spacing: -.3px; }
 .section-heading p, .panel-heading p { margin: 0; color: #89938e; font-size: 10px; }
 .subtle-count { margin-left: 5px; padding: 3px 7px; border-radius: 12px; color: #76837b; background: #e9eee8; font: 600 10px "DM Sans", sans-serif; vertical-align: 2px; }
@@ -219,6 +223,7 @@ h1 { margin-bottom: 6px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .leaderboard-empty { margin: 0; padding: 7px 0 3px; color: #9aa49d; font-size: 9px; }
 
 .players-layout { display: grid; grid-template-columns: minmax(240px, .7fr) minmax(0, 1.3fr); gap: 17px; align-items: start; }
+.checkin-column { display: grid; gap: 15px; }
 .checkin-panel { padding: 21px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
 .panel-heading h2 { margin-bottom: 6px; font-size: 17px; }
@@ -229,6 +234,15 @@ h1 { margin-bottom: 6px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .checkin-form input::placeholder { color: #b0b9b2; }
 .optional-label { color: #a4ada6; font-weight: 400; }
 .checkin-form .button { min-height: 39px; margin-top: 2px; font-size: 11px; }
+.organizer-panel { padding: 20px; }
+.organizer-heading { margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.organizer-heading h2 { margin: 0 0 5px; font: 700 16px "Manrope", sans-serif; }
+.organizer-heading p { margin: 0; color: #89938e; font-size: 10px; }
+.organizer-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; color: #43835b; background: #edf6ef; font-size: 19px; }
+.organizer-field { display: grid; gap: 7px; color: #4e5b53; font-size: 10px; font-weight: 700; }
+.organizer-field input { width: 100%; height: 38px; padding: 0 10px; border: 1px solid #e3e9e2; border-radius: 6px; outline: none; color: #445148; background: #fff; font-size: 11px; }
+.organizer-field input:focus { border-color: #69a985; box-shadow: 0 0 0 3px #e8f4ec; }
+.organizer-field input::placeholder { color: #b0b9b2; }
 .roster-panel { min-height: 250px; padding: 20px; }
 .roster-heading { margin-bottom: 14px; }
 .roster-list { border-top: 1px solid #edf0ec; }
@@ -456,6 +470,15 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 :root[data-theme="dark"] .checkin-form select:focus { box-shadow: 0 0 0 3px #294331; }
 :root[data-theme="dark"] .partner-select:focus { box-shadow: 0 0 0 2px #294331; }
 :root[data-theme="dark"] .page-footer { border-color: #2d3a32; }
+:root[data-theme="dark"] .court-organizer-badge { border-color: #354c3b; background: #24352a; }
+:root[data-theme="dark"] .court-organizer-badge span { color: #9aa99e; }
+:root[data-theme="dark"] .court-organizer-badge strong { color: #a7ddb5; }
+:root[data-theme="dark"] .organizer-heading p,
+:root[data-theme="dark"] .organizer-field { color: #aebbb2; }
+:root[data-theme="dark"] .organizer-icon { color: #9bd9ab; background: #26382b; }
+:root[data-theme="dark"] .organizer-field input { color: #e4ece6; border-color: #2d3a32; background: #1b241e; }
+:root[data-theme="dark"] .organizer-field input::placeholder { color: #77857b; }
+:root[data-theme="dark"] .organizer-field input:focus { box-shadow: 0 0 0 3px #294331; }
 
 @media (max-width: 780px) {
   :root[data-theme="dark"] .sidebar { background: #1b241e; border-top-color: #2d3a32; }
