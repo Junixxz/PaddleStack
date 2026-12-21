@@ -1208,6 +1208,16 @@ function PlayerQrPanel({ checkedInCount, dataUrl, error, isLocalAddress, shareUr
               Includes checked-in players only. Anyone with this QR or link can view the snapshot.
               Share a fresh QR after games or standings change.
             </p>
+            <label className="player-qr-link">
+              <span>QR link</span>
+              <input
+                aria-label="Player preview QR link"
+                type="text"
+                readOnly
+                value={shareUrl}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+            </label>
             {isLocalAddress && (
               <p className="player-qr-local-warning">
                 This local address only works on this computer. Use the published app address for phone scans.

@@ -256,8 +256,11 @@ h1 { margin-bottom: 6px; font: 800 29px "Manrope", sans-serif; letter-spacing: -
 .player-qr-panel { flex: 1; padding: 20px; }
 .player-qr-content { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 13px; }
 .player-qr-content img { width: 140px; height: 140px; padding: 4px; border: 1px solid #e3e9e2; border-radius: 7px; background: #fff; }
-.player-qr-details { display: grid; align-content: center; justify-items: start; gap: 10px; }
+.player-qr-details { min-width: 0; display: grid; align-content: center; justify-items: start; gap: 10px; }
 .player-qr-content p, .player-qr-message { margin: 0; color: #7d8981; font-size: 10px; line-height: 1.6; }
+.player-qr-link { width: 100%; min-width: 0; display: grid; gap: 5px; color: #89938e; font-size: 9px; font-weight: 700; }
+.player-qr-link input { width: 100%; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid #e3e9e2; border-radius: 5px; color: #536159; background: #fbfcfa; font-size: 9px; }
+.player-qr-link input:focus { border-color: #69a985; outline: 0; box-shadow: 0 0 0 3px #e8f4ec; }
 .player-qr-content .player-qr-local-warning { padding: 7px; border-radius: 5px; color: #8d612e; background: #fbf3e8; }
 .player-qr-preview { max-width: 100%; text-decoration: none; }
 .player-qr-error { color: #a14c39; }
@@ -517,6 +520,9 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 :root[data-theme="dark"] .player-qr-content img { border-color: #e3e9e2; background: #fff; }
 :root[data-theme="dark"] .player-qr-content p,
 :root[data-theme="dark"] .player-qr-message { color: #aebbb2; }
+:root[data-theme="dark"] .player-qr-link { color: #aebbb2; }
+:root[data-theme="dark"] .player-qr-link input { color: #dce5de; border-color: #2d3a32; background: #151d18; }
+:root[data-theme="dark"] .player-qr-link input:focus { box-shadow: 0 0 0 3px #294331; }
 :root[data-theme="dark"] .player-qr-error { color: #efaa98; }
 :root[data-theme="dark"] .player-qr-content .player-qr-local-warning { color: #e1ba7d; background: #393022; }
 
