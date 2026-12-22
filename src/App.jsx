@@ -27,6 +27,7 @@ function createInitialState() {
     players: [],
     waiting: [],
     organizerName: "",
+    finished: false,
     courts: [
       { id: "court-1", name: "Court 1", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
       { id: "court-2", name: "Court 2", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
@@ -54,6 +55,7 @@ function readSavedState() {
       state: {
         ...parsed,
         organizerName: typeof parsed.organizerName === "string" ? parsed.organizerName : "",
+        finished: parsed.finished === true,
       },
       error: "",
     };
@@ -67,13 +69,16 @@ function readSavedState() {
 }
 
 function createPlayerViewSnapshot(session) {
-  const checkedInPlayers = session.players.filter((player) => player.checkedIn);
-  const checkedInIds = new Set(checkedInPlayers.map((player) => player.id));
-  const playerIndexById = new Map(checkedInPlayers.map((player, index) => [player.id, index]));
+  const sharedPlayers = session.finished
+    ? session.players
+    : session.players.filter((player) => player.checkedIn);
+  const sharedPlayerIds = new Set(sharedPlayers.map((player) => player.id));
+  const playerIndexById = new Map(sharedPlayers.map((player, index) => [player.id, index]));
   return {
     organizerName: session.organizerName?.trim() || "Organizer not specified",
     generatedAt: Date.now(),
-    players: checkedInPlayers.map((player) => ({
+    sessionFinished: session.finished === true,
+    players: sharedPlayers.map((player) => ({
       name: player.name,
       skill: player.skill,
       wins: player.wins,
@@ -86,13 +91,13 @@ function createPlayerViewSnapshot(session) {
       .filter(
         (court) =>
           court.playerIds.length === 4 &&
-          court.playerIds.every((id) => checkedInIds.has(id)),
+          court.playerIds.every((id) => sharedPlayerIds.has(id)),
       )
       .map((court) => ({
         name: court.name,
         teams: [
-          court.playerIds.slice(0, 2).map((id) => checkedInPlayers[playerIndexById.get(id)].name),
-          court.playerIds.slice(2, 4).map((id) => checkedInPlayers[playerIndexById.get(id)].name),
+          court.playerIds.slice(0, 2).map((id) => sharedPlayers[playerIndexById.get(id)].name),
+          court.playerIds.slice(2, 4).map((id) => sharedPlayers[playerIndexById.get(id)].name),
         ],
         scoreOne: court.scoreOne ?? "",
         scoreTwo: court.scoreTwo ?? "",
@@ -102,15 +107,16 @@ function createPlayerViewSnapshot(session) {
 
 function createPlayerViewUrl(session) {
   const snapshot = createPlayerViewSnapshot(session);
-  const checkedInPlayerIndexById = new Map(
+  const sharedPlayerIndexById = new Map(
     session.players
-      .filter((player) => player.checkedIn)
+      .filter((player) => session.finished || player.checkedIn)
       .map((player, index) => [player.id, index]),
   );
   const compactSnapshot = {
     v: 2,
     o: snapshot.organizerName,
     t: snapshot.generatedAt,
+    f: snapshot.sessionFinished,
     p: snapshot.players.map((player) => [
       player.name,
       player.skill,
@@ -124,11 +130,11 @@ function createPlayerViewUrl(session) {
       .filter(
         (court) =>
           court.playerIds.length === 4 &&
-          court.playerIds.every((id) => checkedInPlayerIndexById.has(id)),
+          court.playerIds.every((id) => sharedPlayerIndexById.has(id)),
       )
       .map((court) => [
         court.name,
-        court.playerIds.map((id) => checkedInPlayerIndexById.get(id)),
+        court.playerIds.map((id) => sharedPlayerIndexById.get(id)),
         court.scoreOne ?? "",
         court.scoreTwo ?? "",
       ]),
@@ -201,6 +207,7 @@ function expandCompactPlayerViewSnapshot(snapshot) {
   return {
     organizerName: snapshot.o,
     generatedAt: snapshot.t,
+    sessionFinished: snapshot.f === true,
     players,
     courts,
   };
@@ -211,6 +218,8 @@ function isValidPlayerViewSnapshot(snapshot) {
     snapshot &&
       typeof snapshot.organizerName === "string" &&
       Number.isFinite(snapshot.generatedAt) &&
+      (typeof snapshot.sessionFinished === "undefined" ||
+        typeof snapshot.sessionFinished === "boolean") &&
       Array.isArray(snapshot.players) &&
       snapshot.players.every(
         (player) =>
@@ -277,6 +286,31 @@ function playerStats(player) {
     pointPercentage: points ? player.pointsFor / points : null,
     winPercentage: games ? player.wins / games : null,
   };
+}
+
+function recordCourtStats(players, court, leftScore, rightScore) {
+  const leftTeam = court.playerIds.slice(0, 2);
+  const rightTeam = court.playerIds.slice(2, 4);
+  const winners = leftScore > rightScore ? leftTeam : rightTeam;
+
+  return players.map((player) => {
+    if (!court.playerIds.includes(player.id)) return player;
+    const leftSide = leftTeam.includes(player.id);
+    const won = winners.includes(player.id);
+    const teammateId = (leftSide ? leftTeam : rightTeam).find((id) => id !== player.id);
+    const partnerHistory = player.partnerHistory ?? [];
+    return {
+      ...player,
+      wins: player.wins + (won ? 1 : 0),
+      losses: player.losses + (won ? 0 : 1),
+      pointsFor: player.pointsFor + (leftSide ? leftScore : rightScore),
+      pointsAgainst: player.pointsAgainst + (leftSide ? rightScore : leftScore),
+      lastResult: won ? "win" : "loss",
+      partnerHistory: teammateId && !partnerHistory.includes(teammateId)
+        ? [...partnerHistory, teammateId]
+        : partnerHistory,
+    };
+  });
 }
 
 function rankPlayers(players, metric) {
@@ -467,6 +501,7 @@ function OrganizerApp() {
     };
   });
   const [session, setSession] = useState(initial.state);
+  const [showFinishSummary, setShowFinishSummary] = useState(initial.state.finished);
   const [storageError, setStorageError] = useState(initial.error);
   const [themePreference, setThemePreference] = useState(initial.themePreference);
   const [systemTheme, setSystemTheme] = useState(() =>
@@ -481,6 +516,7 @@ function OrganizerApp() {
   const [courtName, setCourtName] = useState("");
   const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
   const resetDialogRef = useRef(null);
+  const finishSummaryTimeoutRef = useRef(null);
   const activeTheme = themePreference === "system" ? systemTheme : themePreference;
 
   useEffect(() => {
@@ -500,6 +536,11 @@ function OrganizerApp() {
     if (isResetDialogOpen && !dialog.open) dialog.showModal();
     if (!isResetDialogOpen && dialog.open) dialog.close();
   }, [isResetDialogOpen]);
+
+  useEffect(
+    () => () => window.clearTimeout(finishSummaryTimeoutRef.current),
+    [],
+  );
 
   useLayoutEffect(() => {
     try {
@@ -703,10 +744,6 @@ function OrganizerApp() {
 
     const court = session.courts.find((item) => item.id === courtId);
     if (!court || court.playerIds.length !== 4) return false;
-    const leftTeam = court.playerIds.slice(0, 2);
-    const rightTeam = court.playerIds.slice(2, 4);
-    const leftWon = leftScore > rightScore;
-    const winners = leftWon ? leftTeam : rightTeam;
 
     setSession((current) => {
       const returnOrder = court.rotateOnReturn
@@ -716,26 +753,7 @@ function OrganizerApp() {
         current.players.some((player) => player.id === id && player.checkedIn),
       );
       const queue = [...current.waiting, ...finishedPlayerIds];
-      const players = current.players.map((player) => {
-        if (!court.playerIds.includes(player.id)) return player;
-        const leftSide = leftTeam.includes(player.id);
-        const won = winners.includes(player.id);
-        const teammateId = leftSide
-          ? leftTeam.find((id) => id !== player.id)
-          : rightTeam.find((id) => id !== player.id);
-        const partnerHistory = player.partnerHistory ?? [];
-        return {
-          ...player,
-          wins: player.wins + (won ? 1 : 0),
-          losses: player.losses + (won ? 0 : 1),
-          pointsFor: player.pointsFor + (leftSide ? leftScore : rightScore),
-          pointsAgainst: player.pointsAgainst + (leftSide ? rightScore : leftScore),
-          lastResult: won ? "win" : "loss",
-          partnerHistory: teammateId && !partnerHistory.includes(teammateId)
-            ? [...partnerHistory, teammateId]
-            : partnerHistory,
-        };
-      });
+      const players = recordCourtStats(current.players, court, leftScore, rightScore);
       const playerById = new Map(players.map((player) => [player.id, player]));
       const nextPlayers = shuffleCourtTeams(getEligibleCourtPlayers(queue, playerById), playerById);
       const nextPlayerIds = new Set(nextPlayers);
@@ -755,6 +773,71 @@ function OrganizerApp() {
     return true;
   }
 
+  function finishSession() {
+    if (session.finished) return;
+
+    const activeCourts = session.courts.filter((court) => court.playerIds.length === 4);
+    const invalidCourt = activeCourts.find((court) => {
+      if (court.scoreOne === "" && court.scoreTwo === "") return false;
+      if (court.scoreOne === "" || court.scoreTwo === "") return true;
+      const scoreOne = Number(court.scoreOne);
+      const scoreTwo = Number(court.scoreTwo);
+      return (
+        !Number.isInteger(scoreOne) ||
+        !Number.isInteger(scoreTwo) ||
+        scoreOne < 0 ||
+        scoreTwo < 0 ||
+        scoreOne === scoreTwo
+      );
+    });
+
+    if (invalidCourt) {
+      setFormError(
+        `Enter different whole-number scores for ${invalidCourt.name}, or clear both scores. Time-out scores can be below 11.`,
+      );
+      return;
+    }
+
+    setFormError("");
+    setActiveTab("Courts");
+    setShowFinishSummary(false);
+    window.clearTimeout(finishSummaryTimeoutRef.current);
+    setSession((current) => {
+      let players = current.players;
+      const finalCourts = current.courts.filter(
+        (court) =>
+          court.playerIds.length === 4 &&
+          (court.scoreOne !== "" || court.scoreTwo !== ""),
+      );
+      for (const court of finalCourts) {
+        players = recordCourtStats(
+          players,
+          court,
+          Number(court.scoreOne),
+          Number(court.scoreTwo),
+        );
+      }
+
+      return {
+        ...current,
+        players,
+        waiting: [],
+        finished: true,
+        courts: current.courts.map((court) => ({
+          ...court,
+          playerIds: [],
+          scoreOne: "",
+          scoreTwo: "",
+          rotateOnReturn: false,
+        })),
+      };
+    });
+    finishSummaryTimeoutRef.current = window.setTimeout(
+      () => setShowFinishSummary(true),
+      400,
+    );
+  }
+
   function resetSession() {
     try {
       localStorage.removeItem(STORAGE_KEY);
@@ -767,6 +850,8 @@ function OrganizerApp() {
 
     setIsResetDialogOpen(false);
     setSession(createInitialState());
+    setShowFinishSummary(false);
+    window.clearTimeout(finishSummaryTimeoutRef.current);
     setActiveTab("Courts");
     setPlayerName("");
     setPlayersPage(1);
@@ -835,6 +920,7 @@ function OrganizerApp() {
             <button
               className={`nav-item ${activeTab === item.name ? "selected" : ""}`}
               key={item.name}
+              disabled={session.finished && item.name === "Players"}
               onClick={() => setActiveTab(item.name)}
             >
               <span className="nav-icon" aria-hidden="true">{item.icon}</span>
@@ -887,7 +973,9 @@ function OrganizerApp() {
             >
               <span aria-hidden="true">{activeTheme === "dark" ? "☾" : "☀"}</span>
             </button>
-            <span className="live-pill"><span /> SESSION LIVE</span>
+            <span className={`live-pill ${session.finished ? "session-complete" : ""}`}>
+              <span /> {session.finished ? "SESSION COMPLETE" : "SESSION LIVE"}
+            </span>
             <span className="today-date">{new Intl.DateTimeFormat("en", {
               month: "short",
               day: "numeric",
@@ -900,10 +988,16 @@ function OrganizerApp() {
           <section className="page-heading">
             <div>
               <p className="eyebrow">YOUR COURT, YOUR QUEUE</p>
-              <h1>{activeTab === "Courts" ? "Court overview" : activeTab}</h1>
+              <h1>
+                {activeTab === "Courts"
+                  ? session.finished && showFinishSummary ? "Session results" : "Court overview"
+                  : activeTab}
+              </h1>
               <p className="page-description">
                 {activeTab === "Courts"
-                  ? "Keep games moving and get everyone in on the action."
+                  ? session.finished
+                    ? "Final player rankings for this session."
+                    : "At time-out, enter current scores and finish the session to see the overall top three."
                   : activeTab === "Players"
                     ? "Check players in and manage who's waiting to play."
                     : "Track results and see how everyone is playing."}
@@ -914,6 +1008,16 @@ function OrganizerApp() {
                 <div><span className="stat-dot green" /><strong>{activeCount}</strong><span>checked in</span></div>
                 <div><span className="stat-dot orange" /><strong>{waitingCount}</strong><span>on standby</span></div>
               </div>
+              {!session.finished && (
+                <button
+                  className="finish-session-button"
+                  type="button"
+                  disabled={!session.players.length}
+                  onClick={finishSession}
+                >
+                  Finish session
+                </button>
+              )}
               <button className="reset-button" type="button" onClick={() => setIsResetDialogOpen(true)}>Reset session</button>
             </div>
           </section>
@@ -953,13 +1057,16 @@ function OrganizerApp() {
           )}
 
           {activeTab === "Courts" && (
-            <div className="dashboard-layout">
+            session.finished && showFinishSummary ? (
+              <SessionResults players={session.players} organizerName={session.organizerName} />
+            ) : (
+            <div className={`dashboard-layout ${session.finished ? "session-finishing" : ""}`}>
               <section className="content-column">
                 <div className="section-heading">
                   <div className="courts-title-group">
                     <div>
                       <h2>Courts <span className="subtle-count">{session.courts.length}</span></h2>
-                      <p>Four players make a game. Scores update standings automatically.</p>
+                      <p>At time-out, enter current non-tied scores. Blank games are not counted.</p>
                     </div>
                     {session.organizerName?.trim() && (
                       <div className="court-organizer-badge">
@@ -1014,6 +1121,7 @@ function OrganizerApp() {
                 <TopPlayersPanel players={session.players} />
               </div>
             </div>
+            )
           )}
 
           {activeTab === "Players" && (
@@ -1264,10 +1372,6 @@ function PlayerPreviewPanel({ shareUrl }) {
 }
 
 function PlayerSnapshotPage({ snapshot, error, syncError }) {
-  const [standingsSort, setStandingsSort] = useState({
-    metric: "pointPercentage",
-    direction: "desc",
-  });
   const [theme] = useState(() => {
     try {
       const preference = localStorage.getItem(THEME_STORAGE_KEY);
@@ -1294,56 +1398,19 @@ function PlayerSnapshotPage({ snapshot, error, syncError }) {
     );
   }
 
-  const standings = [...snapshot.players].sort((a, b) => {
-    const aStats = playerStats(a);
-    const bStats = playerStats(b);
-    const aValue =
-      standingsSort.metric === "wins" ? a.wins :
-      standingsSort.metric === "points" ? a.pointsFor :
-      aStats[standingsSort.metric];
-    const bValue =
-      standingsSort.metric === "wins" ? b.wins :
-      standingsSort.metric === "points" ? b.pointsFor :
-      bStats[standingsSort.metric];
-
-    if (aValue === null || bValue === null) {
-      if (aValue !== bValue) return aValue === null ? 1 : -1;
-    }
-
-    const primary = (bValue ?? 0) - (aValue ?? 0);
-    if (primary) return standingsSort.direction === "desc" ? primary : -primary;
-
-    if (standingsSort.metric === "wins") {
-      const losses = a.losses - b.losses;
-      if (losses) return standingsSort.direction === "desc" ? losses : -losses;
-    }
-
-    return a.name.localeCompare(b.name);
-  });
-
-  function setSortMetric(metric) {
-    setStandingsSort((current) => ({
-      metric,
-      direction:
-        current.metric === metric && current.direction === "desc" ? "asc" : "desc",
-    }));
-  }
-
-  function sortHeading(label, metric, title) {
-    const active = standingsSort.metric === metric;
-    const direction = active ? standingsSort.direction : "desc";
+  if (snapshot.sessionFinished) {
     return (
-      <th aria-sort={active ? (direction === "desc" ? "descending" : "ascending") : "none"}>
-        <button
-          className="player-view-sort-button"
-          type="button"
-          aria-label={`${title}${active ? `, sorted ${direction === "desc" ? "descending" : "ascending"}` : ""}`}
-          onClick={() => setSortMetric(metric)}
-        >
-          {label}
-          {active && <span aria-hidden="true">{direction === "desc" ? " ↓" : " ↑"}</span>}
-        </button>
-      </th>
+      <main className="player-view-page">
+        <div className="player-view-content">
+          <SessionResults
+            players={snapshot.players}
+            organizerName={snapshot.organizerName}
+          />
+          <PlayerStandingsPanel players={snapshot.players} isFinal />
+          {syncError && <p className="player-view-sync-error" role="status">{syncError}</p>}
+          <p className="player-view-disclaimer">Final results for this session.</p>
+        </div>
+      </main>
     );
   }
 
@@ -1400,57 +1467,7 @@ function PlayerSnapshotPage({ snapshot, error, syncError }) {
           <p className="player-view-live-note">Updates automatically in this browser when the organizer changes the session.</p>
         </section>
 
-        <section className="panel player-view-section player-view-standings">
-          <div className="section-heading">
-            <div>
-              <h2>Player standings <span className="subtle-count">{standings.length}</span></h2>
-              <p>Current standings for checked-in players. Scores update automatically in this browser.</p>
-            </div>
-          </div>
-          {standings.length ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>RANK</th><th>PLAYER</th><th>STATUS</th><th>GAMES</th>
-                    {sortHeading("W–L", "wins", "Sort by wins")}
-                    {sortHeading("POINTS", "points", "Sort by points scored")}
-                    {sortHeading("POINT %", "pointPercentage", "Sort by point percentage")}
-                    {sortHeading("WIN %", "winPercentage", "Sort by win percentage")}
-                  </tr>
-                </thead>
-                <tbody>
-                  {standings.map((player, index) => {
-                    const stats = playerStats(player);
-                    return (
-                      <tr key={`${player.name}-${index}`}>
-                        <td>{String(index + 1).padStart(2, "0")}</td>
-                        <td>
-                          <div className="table-player">
-                            <PlayerAvatar name={player.name} small />
-                            <strong>{player.name}</strong>
-                          </div>
-                        </td>
-                        <td>
-                          <span className={`status-tag ${player.isPlaying ? "playing" : "waiting"}`}>
-                            {player.isPlaying ? "Playing" : "Checked in"}
-                          </span>
-                        </td>
-                        <td>{stats.games}</td>
-                        <td>{player.wins}–{player.losses}</td>
-                        <td>{player.pointsFor}–{player.pointsAgainst}</td>
-                        <td>{stats.pointPercentage === null ? "—" : percent(stats.pointPercentage)}</td>
-                        <td>{stats.winPercentage === null ? "—" : percent(stats.winPercentage)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="player-view-empty">No players are currently checked in.</p>
-          )}
-        </section>
+        <PlayerStandingsPanel players={snapshot.players} />
 
         {syncError && <p className="player-view-sync-error" role="status">{syncError}</p>}
         <p className="player-view-disclaimer">
@@ -1458,6 +1475,147 @@ function PlayerSnapshotPage({ snapshot, error, syncError }) {
         </p>
       </div>
     </main>
+  );
+}
+
+function PlayerStandingsPanel({ players, isFinal = false }) {
+  const [standingsSort, setStandingsSort] = useState({
+    metric: "pointPercentage",
+    direction: "desc",
+  });
+  const podiumPlayers = new Set(
+    isFinal
+      ? rankPlayers(players, "pointPercentage").map((entry) => entry.player)
+      : [],
+  );
+  const standings = [...players]
+    .sort((first, second) => {
+      const aStats = playerStats(first);
+      const bStats = playerStats(second);
+      const aValue =
+        standingsSort.metric === "wins" ? first.wins :
+        standingsSort.metric === "points" ? first.pointsFor :
+        aStats[standingsSort.metric];
+      const bValue =
+        standingsSort.metric === "wins" ? second.wins :
+        standingsSort.metric === "points" ? second.pointsFor :
+        bStats[standingsSort.metric];
+
+      if (aValue === null || bValue === null) {
+        if (aValue !== bValue) return aValue === null ? 1 : -1;
+      }
+
+      const primary = (bValue ?? 0) - (aValue ?? 0);
+      if (primary) return standingsSort.direction === "desc" ? primary : -primary;
+
+      if (standingsSort.metric === "wins") {
+        const losses = first.losses - second.losses;
+        if (losses) return standingsSort.direction === "desc" ? losses : -losses;
+      }
+
+      if (standingsSort.metric === "pointPercentage") {
+        const winPercentage = (bStats.winPercentage ?? -1) - (aStats.winPercentage ?? -1);
+        if (winPercentage) return winPercentage;
+      }
+
+      return first.name.localeCompare(second.name);
+    })
+    .map((player, index) => ({ player, rank: index + 1 }))
+    .filter(({ player }) => !podiumPlayers.has(player));
+
+  function setSortMetric(metric) {
+    setStandingsSort((current) => ({
+      metric,
+      direction:
+        current.metric === metric && current.direction === "desc" ? "asc" : "desc",
+    }));
+  }
+
+  function sortHeading(label, metric, title) {
+    const active = standingsSort.metric === metric;
+    const direction = active ? standingsSort.direction : "desc";
+    return (
+      <th aria-sort={active ? (direction === "desc" ? "descending" : "ascending") : "none"}>
+        <button
+          className="player-view-sort-button"
+          type="button"
+          aria-label={`${title}${active ? `, sorted ${direction === "desc" ? "descending" : "ascending"}` : ""}`}
+          onClick={() => setSortMetric(metric)}
+        >
+          {label}
+          {active && <span aria-hidden="true">{direction === "desc" ? " ↓" : " ↑"}</span>}
+        </button>
+      </th>
+    );
+  }
+
+  return (
+    <section className="panel player-view-section player-view-standings">
+      <div className="section-heading">
+        <div>
+          <h2>
+            {isFinal ? "Final player standings" : "Player standings"}{" "}
+            <span className="subtle-count">{standings.length}</span>
+          </h2>
+          <p>
+            {isFinal
+              ? "Remaining players, ranked by Point % then Win %."
+              : "Current standings for checked-in players. Scores update automatically in this browser."}
+          </p>
+        </div>
+      </div>
+      {standings.length ? (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>RANK</th><th>PLAYER</th><th>STATUS</th><th>GAMES</th>
+                {sortHeading("W–L", "wins", "Sort by wins")}
+                {sortHeading("POINTS", "points", "Sort by points scored")}
+                {sortHeading("POINT %", "pointPercentage", "Sort by point percentage")}
+                {sortHeading("WIN %", "winPercentage", "Sort by win percentage")}
+              </tr>
+            </thead>
+            <tbody>
+              {standings.map(({ player, rank }) => {
+                const stats = playerStats(player);
+                return (
+                  <tr key={`${player.name}-${rank}`}>
+                    <td>{String(rank).padStart(2, "0")}</td>
+                    <td>
+                      <div className="table-player">
+                        <PlayerAvatar name={player.name} small />
+                        <strong>{player.name}</strong>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        className={`status-tag ${
+                          isFinal ? "finished" : player.isPlaying ? "playing" : "waiting"
+                        }`}
+                      >
+                        {isFinal ? "Finished" : player.isPlaying ? "Playing" : "Checked in"}
+                      </span>
+                    </td>
+                    <td>{stats.games}</td>
+                    <td>{player.wins}–{player.losses}</td>
+                    <td>{player.pointsFor}–{player.pointsAgainst}</td>
+                    <td>{stats.pointPercentage === null ? "—" : percent(stats.pointPercentage)}</td>
+                    <td>{stats.winPercentage === null ? "—" : percent(stats.winPercentage)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="player-view-empty">
+          {isFinal
+            ? "All ranked players are shown in the Top 3 above."
+            : "No players are currently checked in."}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -1609,6 +1767,107 @@ function StandbyPanel({ players, courts, onViewPlayers }) {
         Check in players <span>→</span>
       </button>
     </aside>
+  );
+}
+
+function SessionResults({ players, organizerName }) {
+  const podium = rankPlayers(players, "pointPercentage");
+  const places = ["1ST", "2ND", "3RD"];
+  const confettiPieces = Array.from({ length: 12 }, (_, index) => index);
+  const championBurstVectors = [
+    [-48, -42], [-28, -58], [0, -64], [28, -56],
+    [48, -38], [58, -10], [48, 24], [24, 42],
+    [-8, 50], [-36, 38], [-56, 12], [-20, -12],
+  ];
+  const triangleBurstVectors = [
+    [-48, -30], [-24, -48], [4, -54], [34, -42],
+    [52, -14], [48, 20], [24, 44], [-8, 52],
+    [-40, 38], [-54, 8], [-30, -4], [18, 14],
+  ];
+
+  return (
+    <section className="panel session-results" aria-labelledby="session-results-title" aria-live="polite">
+      <div className="session-results-organizer">
+        <span>HOST / ORGANIZER</span>
+        <strong>{organizerName?.trim() || "Organizer not specified"}</strong>
+      </div>
+      <div className="session-results-heading">
+        <p className="eyebrow">SESSION COMPLETE</p>
+        <h2 id="session-results-title">Top 3 overall</h2>
+        <p>Ranked by Point %, with Win % as the tiebreaker.</p>
+      </div>
+      {podium.length ? (
+        <ol className="session-podium">
+          {podium.map((entry, index) => (
+            <li className={`session-podium-place podium-place-${index + 1}`} key={entry.player.id}>
+              {index === 0 && (
+                <span className="podium-confetti podium-confetti-champion" aria-hidden="true">
+                  <span className="podium-crown">👑</span>
+                  {confettiPieces.map((particleIndex) => {
+                    const vector = championBurstVectors[particleIndex];
+                    return (
+                      <i
+                        className="podium-confetti-piece"
+                        key={particleIndex}
+                        style={{
+                          left: "50%",
+                          top: "26%",
+                          "--burst-x": `${vector[0]}px`,
+                          "--burst-y": `${vector[1]}px`,
+                        }}
+                      />
+                    );
+                  })}
+                </span>
+              )}
+              {index > 0 && (
+                <span
+                  className={`podium-confetti ${
+                    index === 1 ? "podium-confetti-rain" : "podium-confetti-triangles"
+                  }`}
+                  aria-hidden="true"
+                >
+                  {confettiPieces.map((particleIndex) => {
+                    const isRain = index === 1;
+                    const vector = triangleBurstVectors[particleIndex];
+                    return (
+                      <i
+                        className="podium-confetti-piece"
+                        key={particleIndex}
+                        style={
+                          isRain
+                            ? {
+                                left: `${5 + ((particleIndex * 29) % 90)}%`,
+                                top: `${-10 - (particleIndex % 4) * 15}px`,
+                                animationDelay: `${(particleIndex % 8) * 0.11}s`,
+                              }
+                            : {
+                                left: "50%",
+                                top: "50%",
+                                animationDelay: `${(particleIndex % 6) * 0.1}s`,
+                                "--burst-x": `${vector[0]}px`,
+                                "--burst-y": `${vector[1]}px`,
+                              }
+                        }
+                      />
+                    );
+                  })}
+                </span>
+              )}
+              <span className="session-podium-rank">{places[index]}</span>
+              <PlayerAvatar name={entry.player.name} />
+              <strong className="session-podium-name">{entry.player.name}</strong>
+              <div className="session-podium-stats">
+                <span>POINT % <strong>{percent(entry.pointPercentage)}</strong></span>
+                <span>WIN % <strong>{percent(entry.winPercentage)}</strong></span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="session-results-empty">No completed games were recorded, so there are no final rankings.</p>
+      )}
+    </section>
   );
 }
 
