@@ -67,37 +67,74 @@ function readSavedState() {
   }
 }
 
-function createPlayerViewUrl(session) {
+function createPlayerViewSnapshot(session) {
   const checkedInPlayers = session.players.filter((player) => player.checkedIn);
   const checkedInIds = new Set(checkedInPlayers.map((player) => player.id));
   const playerIndexById = new Map(checkedInPlayers.map((player, index) => [player.id, index]));
-  const snapshot = {
+  return {
+    organizerName: session.organizerName?.trim() || "Organizer not specified",
+    generatedAt: Date.now(),
+    players: checkedInPlayers.map((player) => ({
+      name: player.name,
+      skill: player.skill,
+      wins: player.wins,
+      losses: player.losses,
+      pointsFor: player.pointsFor,
+      pointsAgainst: player.pointsAgainst,
+      isPlaying: session.courts.some((court) => court.playerIds.includes(player.id)),
+    })),
+    courts: session.courts
+      .filter(
+        (court) =>
+          court.playerIds.length === 4 &&
+          court.playerIds.every((id) => checkedInIds.has(id)),
+      )
+      .map((court) => ({
+        name: court.name,
+        teams: [
+          court.playerIds.slice(0, 2).map((id) => checkedInPlayers[playerIndexById.get(id)].name),
+          court.playerIds.slice(2, 4).map((id) => checkedInPlayers[playerIndexById.get(id)].name),
+        ],
+        scoreOne: court.scoreOne ?? "",
+        scoreTwo: court.scoreTwo ?? "",
+      })),
+  };
+}
+
+function createPlayerViewUrl(session) {
+  const snapshot = createPlayerViewSnapshot(session);
+  const checkedInPlayerIndexById = new Map(
+    session.players
+      .filter((player) => player.checkedIn)
+      .map((player, index) => [player.id, index]),
+  );
+  const compactSnapshot = {
     v: 2,
-    o: session.organizerName?.trim() || "Organizer not specified",
-    t: Date.now(),
-    p: checkedInPlayers.map((player) => [
+    o: snapshot.organizerName,
+    t: snapshot.generatedAt,
+    p: snapshot.players.map((player) => [
       player.name,
       player.skill,
       player.wins,
       player.losses,
       player.pointsFor,
       player.pointsAgainst,
-      session.courts.some((court) => court.playerIds.includes(player.id)) ? 1 : 0,
+      player.isPlaying ? 1 : 0,
     ]),
     c: session.courts
       .filter(
         (court) =>
           court.playerIds.length === 4 &&
-          court.playerIds.every((id) => checkedInIds.has(id)),
+          court.playerIds.every((id) => checkedInPlayerIndexById.has(id)),
       )
       .map((court) => [
         court.name,
-        court.playerIds.map((id) => playerIndexById.get(id)),
+        court.playerIds.map((id) => checkedInPlayerIndexById.get(id)),
         court.scoreOne ?? "",
         court.scoreTwo ?? "",
       ]),
   };
-  const compressed = LZString.compressToEncodedURIComponent(JSON.stringify(snapshot));
+  const compressed = LZString.compressToEncodedURIComponent(JSON.stringify(compactSnapshot));
   const url = new URL(window.location.href);
   url.hash = `player-view=${compressed}`;
   return url.toString();
@@ -363,8 +400,59 @@ function App() {
     return () => window.removeEventListener("hashchange", updatePlayerView);
   }, []);
 
+  useEffect(() => {
+    if (!playerView.isViewer) return undefined;
+
+    function syncSavedSession(savedValue) {
+      try {
+        const session = savedValue ? JSON.parse(savedValue) : createInitialState();
+        if (
+          !session ||
+          !Array.isArray(session.players) ||
+          !Array.isArray(session.courts)
+        ) {
+          throw new Error("The organizer's saved session has an unexpected format.");
+        }
+        const snapshot = createPlayerViewSnapshot(session);
+        if (!isValidPlayerViewSnapshot(snapshot)) {
+          throw new Error("The organizer's saved session has an unexpected format.");
+        }
+        setPlayerView((current) => ({ ...current, snapshot, syncError: "" }));
+      } catch (error) {
+        console.error("Could not sync the PaddleStacking player view.", error);
+        setPlayerView((current) => ({
+          ...current,
+          syncError: "Live updates are unavailable. The displayed standings may be out of date.",
+        }));
+      }
+    }
+
+    function updateFromSavedSession(event) {
+      if (event.key === STORAGE_KEY) syncSavedSession(event.newValue);
+    }
+
+    window.addEventListener("storage", updateFromSavedSession);
+    try {
+      const savedSession = localStorage.getItem(STORAGE_KEY);
+      if (savedSession) syncSavedSession(savedSession);
+    } catch (error) {
+      console.error("Could not load the saved PaddleStacking player view.", error);
+      setPlayerView((current) => ({
+        ...current,
+        syncError: "Live updates are unavailable. The displayed standings may be out of date.",
+      }));
+    }
+    return () => window.removeEventListener("storage", updateFromSavedSession);
+  }, [playerView.isViewer]);
+
   if (playerView.isViewer) {
-    return <PlayerSnapshotPage snapshot={playerView.snapshot} error={playerView.error} />;
+    return (
+      <PlayerSnapshotPage
+        snapshot={playerView.snapshot}
+        error={playerView.error}
+        syncError={playerView.syncError}
+      />
+    );
   }
   return <OrganizerApp />;
 }
@@ -1205,8 +1293,8 @@ function PlayerQrPanel({ checkedInCount, dataUrl, error, isLocalAddress, shareUr
           <img src={dataUrl} alt="QR code for the checked-in players' standings and active courts" />
           <div className="player-qr-details">
             <p>
-              Includes checked-in players only. Anyone with this QR or link can view the snapshot.
-              Share a fresh QR after games or standings change.
+              Includes checked-in players only. This preview updates in tabs using this browser.
+              On other devices, scan the QR again to see the latest snapshot.
             </p>
             <label className="player-qr-link">
               <span>QR link</span>
@@ -1235,7 +1323,11 @@ function PlayerQrPanel({ checkedInCount, dataUrl, error, isLocalAddress, shareUr
   );
 }
 
-function PlayerSnapshotPage({ snapshot, error }) {
+function PlayerSnapshotPage({ snapshot, error, syncError }) {
+  const [standingsSort, setStandingsSort] = useState({
+    metric: "pointPercentage",
+    direction: "desc",
+  });
   const [theme] = useState(() => {
     try {
       const preference = localStorage.getItem(THEME_STORAGE_KEY);
@@ -1265,11 +1357,55 @@ function PlayerSnapshotPage({ snapshot, error }) {
   const standings = [...snapshot.players].sort((a, b) => {
     const aStats = playerStats(a);
     const bStats = playerStats(b);
-    const primary =
-      (bStats.pointPercentage ?? -1) - (aStats.pointPercentage ?? -1) ||
-      (bStats.winPercentage ?? -1) - (aStats.winPercentage ?? -1);
-    return primary || a.name.localeCompare(b.name);
+    const aValue =
+      standingsSort.metric === "wins" ? a.wins :
+      standingsSort.metric === "points" ? a.pointsFor :
+      aStats[standingsSort.metric];
+    const bValue =
+      standingsSort.metric === "wins" ? b.wins :
+      standingsSort.metric === "points" ? b.pointsFor :
+      bStats[standingsSort.metric];
+
+    if (aValue === null || bValue === null) {
+      if (aValue !== bValue) return aValue === null ? 1 : -1;
+    }
+
+    const primary = (bValue ?? 0) - (aValue ?? 0);
+    if (primary) return standingsSort.direction === "desc" ? primary : -primary;
+
+    if (standingsSort.metric === "wins") {
+      const losses = a.losses - b.losses;
+      if (losses) return standingsSort.direction === "desc" ? losses : -losses;
+    }
+
+    return a.name.localeCompare(b.name);
   });
+
+  function setSortMetric(metric) {
+    setStandingsSort((current) => ({
+      metric,
+      direction:
+        current.metric === metric && current.direction === "desc" ? "asc" : "desc",
+    }));
+  }
+
+  function sortHeading(label, metric, title) {
+    const active = standingsSort.metric === metric;
+    const direction = active ? standingsSort.direction : "desc";
+    return (
+      <th aria-sort={active ? (direction === "desc" ? "descending" : "ascending") : "none"}>
+        <button
+          className="player-view-sort-button"
+          type="button"
+          aria-label={`${title}${active ? `, sorted ${direction === "desc" ? "descending" : "ascending"}` : ""}`}
+          onClick={() => setSortMetric(metric)}
+        >
+          {label}
+          {active && <span aria-hidden="true">{direction === "desc" ? " ↓" : " ↑"}</span>}
+        </button>
+      </th>
+    );
+  }
 
   return (
     <main className="player-view-page">
@@ -1279,14 +1415,14 @@ function PlayerSnapshotPage({ snapshot, error }) {
           <div>
             <p className="eyebrow">PADDLESTACKING · PLAYER VIEW</p>
             <h1>Open play</h1>
-            <p>Standings and games for checked-in players.</p>
+            <p>Live standings and games for checked-in players.</p>
           </div>
           <div className="player-view-organizer">
             <span>ORGANIZED BY</span>
             <strong>{snapshot.organizerName}</strong>
           </div>
           <p className="player-view-timestamp">
-            Snapshot from {new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(snapshot.generatedAt))}
+            Updated {new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(snapshot.generatedAt))}
           </p>
         </header>
 
@@ -1294,7 +1430,7 @@ function PlayerSnapshotPage({ snapshot, error }) {
           <div className="section-heading">
             <div>
               <h2>Who's playing <span className="subtle-count">{snapshot.courts.length * 4}</span></h2>
-              <p>Active court assignments at the time this QR was created.</p>
+              <p>Current court assignments for checked-in players.</p>
             </div>
           </div>
           {snapshot.courts.length ? (
@@ -1321,13 +1457,14 @@ function PlayerSnapshotPage({ snapshot, error }) {
           ) : (
             <p className="player-view-empty">No games are currently in progress.</p>
           )}
+          <p className="player-view-live-note">Updates automatically in this browser when the organizer changes the session.</p>
         </section>
 
         <section className="panel player-view-section player-view-standings">
           <div className="section-heading">
             <div>
               <h2>Player standings <span className="subtle-count">{standings.length}</span></h2>
-              <p>Only players checked in when this QR snapshot was made are shown.</p>
+              <p>Current standings for checked-in players. Scores update automatically in this browser.</p>
             </div>
           </div>
           {standings.length ? (
@@ -1336,7 +1473,10 @@ function PlayerSnapshotPage({ snapshot, error }) {
                 <thead>
                   <tr>
                     <th>RANK</th><th>PLAYER</th><th>STATUS</th><th>GAMES</th>
-                    <th>W–L</th><th>POINTS</th><th>POINT %</th><th>WIN %</th>
+                    {sortHeading("W–L", "wins", "Sort by wins")}
+                    {sortHeading("POINTS", "points", "Sort by points scored")}
+                    {sortHeading("POINT %", "pointPercentage", "Sort by point percentage")}
+                    {sortHeading("WIN %", "winPercentage", "Sort by win percentage")}
                   </tr>
                 </thead>
                 <tbody>
@@ -1368,12 +1508,13 @@ function PlayerSnapshotPage({ snapshot, error }) {
               </table>
             </div>
           ) : (
-            <p className="player-view-empty">No players were checked in when this snapshot was made.</p>
+            <p className="player-view-empty">No players are currently checked in.</p>
           )}
         </section>
 
+        {syncError && <p className="player-view-sync-error" role="status">{syncError}</p>}
         <p className="player-view-disclaimer">
-          Read-only snapshot. Rescan the latest QR to see updated games and standings.
+          Read-only view. Live updates work only in tabs on this browser; other devices show the QR snapshot.
         </p>
       </div>
     </main>
