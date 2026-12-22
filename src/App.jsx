@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import LZString from "lz-string";
-import QRCode from "qrcode";
 
 const STORAGE_KEY = "pickleq-open-play-v1";
 const THEME_STORAGE_KEY = "pickleq-theme-preference-v1";
@@ -480,14 +479,9 @@ function OrganizerApp() {
   const [formError, setFormError] = useState("");
   const [standingsSort, setStandingsSort] = useState("points");
   const [courtName, setCourtName] = useState("");
-  const [playerQrData, setPlayerQrData] = useState("");
-  const [playerQrError, setPlayerQrError] = useState("");
   const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
   const resetDialogRef = useRef(null);
   const activeTheme = themePreference === "system" ? systemTheme : themePreference;
-  const isLocalAddress = ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].includes(
-    window.location.hostname.toLowerCase(),
-  );
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -532,25 +526,6 @@ function OrganizerApp() {
     (id) => playerById.get(id)?.checkedIn && !playingIds.has(id),
   );
   const playerViewUrl = useMemo(() => createPlayerViewUrl(session), [session]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setPlayerQrData("");
-    setPlayerQrError("");
-
-    if (!activeCount) return () => { cancelled = true; };
-
-    QRCode.toDataURL(playerViewUrl, { errorCorrectionLevel: "L", margin: 4, width: 320 })
-      .then((dataUrl) => {
-        if (!cancelled) setPlayerQrData(dataUrl);
-      })
-      .catch((error) => {
-        console.error("Could not generate the PaddleStacking player QR code.", error);
-        if (!cancelled) setPlayerQrError("QR code could not be generated. Try refreshing the page.");
-      });
-
-    return () => { cancelled = true; };
-  }, [playerViewUrl, activeCount]);
 
   function chooseTheme(preference) {
     setThemePreference(preference);
@@ -1100,13 +1075,7 @@ function OrganizerApp() {
                     />
                   </label>
                 </section>
-                <PlayerQrPanel
-                  checkedInCount={activeCount}
-                  dataUrl={playerQrData}
-                  error={playerQrError}
-                  isLocalAddress={isLocalAddress}
-                  shareUrl={playerViewUrl}
-                />
+                <PlayerPreviewPanel shareUrl={playerViewUrl} />
               </div>
               <section className="panel roster-panel">
                 <div className="section-heading roster-heading">
@@ -1273,52 +1242,23 @@ function OrganizerApp() {
   );
 }
 
-function PlayerQrPanel({ checkedInCount, dataUrl, error, isLocalAddress, shareUrl }) {
+function PlayerPreviewPanel({ shareUrl }) {
   return (
-    <section className="panel player-qr-panel">
+    <section className="panel player-preview-panel">
       <div className="organizer-heading">
         <div>
           <p className="eyebrow">PLAYER ACCESS</p>
-          <h2>Player Preview QR</h2>
-          <p>Scan, then tap the link to open the player preview.</p>
+          <h2>Player Preview</h2>
+          <p>Open a live view of the players and standings.</p>
         </div>
-        <span className="organizer-icon" aria-hidden="true">▦</span>
+        <span className="organizer-icon" aria-hidden="true">↗</span>
       </div>
-      {error ? (
-        <p className="player-qr-message player-qr-error" role="alert">{error}</p>
-      ) : checkedInCount === 0 ? (
-        <p className="player-qr-message">Check in players to create a shareable player view.</p>
-      ) : dataUrl ? (
-        <div className="player-qr-content">
-          <img src={dataUrl} alt="QR code for the checked-in players' standings and active courts" />
-          <div className="player-qr-details">
-            <p>
-              Includes checked-in players only. This preview updates in tabs using this browser.
-              On other devices, scan the QR again to see the latest snapshot.
-            </p>
-            <label className="player-qr-link">
-              <span>QR link</span>
-              <input
-                aria-label="Player preview QR link"
-                type="text"
-                readOnly
-                value={shareUrl}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </label>
-            {isLocalAddress && (
-              <p className="player-qr-local-warning">
-                This local address only works on this computer. Use the published app address for phone scans.
-              </p>
-            )}
-            <a className="button button-outline player-qr-preview" href={shareUrl} target="_blank" rel="noreferrer">
-              Preview player view
-            </a>
-          </div>
-        </div>
-      ) : (
-        <p className="player-qr-message" role="status">Preparing the player QR code…</p>
-      )}
+      <p className="player-preview-description">
+        The preview updates automatically in other tabs using this browser.
+      </p>
+      <a className="button button-outline player-preview-button" href={shareUrl} target="_blank" rel="noreferrer">
+        Preview player view
+      </a>
     </section>
   );
 }
