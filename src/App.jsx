@@ -28,6 +28,7 @@ function createInitialState() {
     waiting: [],
     organizerName: "",
     finished: false,
+    rankingMetric: "pointPercentage",
     courts: [
       { id: "court-1", name: "Court 1", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
       { id: "court-2", name: "Court 2", playerIds: [], scoreOne: "", scoreTwo: "", rotateOnReturn: false },
@@ -56,6 +57,9 @@ function readSavedState() {
         ...parsed,
         organizerName: typeof parsed.organizerName === "string" ? parsed.organizerName : "",
         finished: parsed.finished === true,
+        rankingMetric: parsed.rankingMetric === "winPercentage"
+          ? "winPercentage"
+          : "pointPercentage",
       },
       error: "",
     };
@@ -78,6 +82,7 @@ function createPlayerViewSnapshot(session) {
     organizerName: session.organizerName?.trim() || "Organizer not specified",
     generatedAt: Date.now(),
     sessionFinished: session.finished === true,
+    rankingMetric: session.rankingMetric === "winPercentage" ? "winPercentage" : "pointPercentage",
     players: sharedPlayers.map((player) => ({
       name: player.name,
       skill: player.skill,
@@ -117,6 +122,7 @@ function createPlayerViewUrl(session) {
     o: snapshot.organizerName,
     t: snapshot.generatedAt,
     f: snapshot.sessionFinished,
+    m: snapshot.rankingMetric,
     p: snapshot.players.map((player) => [
       player.name,
       player.skill,
@@ -208,6 +214,7 @@ function expandCompactPlayerViewSnapshot(snapshot) {
     organizerName: snapshot.o,
     generatedAt: snapshot.t,
     sessionFinished: snapshot.f === true,
+    rankingMetric: snapshot.m === "winPercentage" ? "winPercentage" : "pointPercentage",
     players,
     courts,
   };
@@ -220,6 +227,9 @@ function isValidPlayerViewSnapshot(snapshot) {
       Number.isFinite(snapshot.generatedAt) &&
       (typeof snapshot.sessionFinished === "undefined" ||
         typeof snapshot.sessionFinished === "boolean") &&
+      (typeof snapshot.rankingMetric === "undefined" ||
+        snapshot.rankingMetric === "pointPercentage" ||
+        snapshot.rankingMetric === "winPercentage") &&
       Array.isArray(snapshot.players) &&
       snapshot.players.every(
         (player) =>
@@ -1058,7 +1068,14 @@ function OrganizerApp() {
 
           {activeTab === "Courts" && (
             session.finished && showFinishSummary ? (
-              <SessionResults players={session.players} organizerName={session.organizerName} />
+              <SessionResults
+                players={session.players}
+                organizerName={session.organizerName}
+                rankingMetric={session.rankingMetric}
+                onRankingMetricChange={(rankingMetric) =>
+                  setSession((current) => ({ ...current, rankingMetric }))
+                }
+              />
             ) : (
             <div className={`dashboard-layout ${session.finished ? "session-finishing" : ""}`}>
               <section className="content-column">
@@ -1405,8 +1422,14 @@ function PlayerSnapshotPage({ snapshot, error, syncError }) {
           <SessionResults
             players={snapshot.players}
             organizerName={snapshot.organizerName}
+            rankingMetric={snapshot.rankingMetric}
+            showRankingControls={false}
           />
-          <PlayerStandingsPanel players={snapshot.players} isFinal />
+          <PlayerStandingsPanel
+            players={snapshot.players}
+            isFinal
+            rankingMetric={snapshot.rankingMetric}
+          />
           {syncError && <p className="player-view-sync-error" role="status">{syncError}</p>}
           <p className="player-view-disclaimer">Final results for this session.</p>
         </div>
@@ -1478,14 +1501,14 @@ function PlayerSnapshotPage({ snapshot, error, syncError }) {
   );
 }
 
-function PlayerStandingsPanel({ players, isFinal = false }) {
+function PlayerStandingsPanel({ players, isFinal = false, rankingMetric = "pointPercentage" }) {
   const [standingsSort, setStandingsSort] = useState({
-    metric: "pointPercentage",
+    metric: isFinal ? rankingMetric : "pointPercentage",
     direction: "desc",
   });
   const podiumPlayers = new Set(
     isFinal
-      ? rankPlayers(players, "pointPercentage").map((entry) => entry.player)
+      ? rankPlayers(players, rankingMetric).map((entry) => entry.player)
       : [],
   );
   const standings = [...players]
@@ -1513,9 +1536,12 @@ function PlayerStandingsPanel({ players, isFinal = false }) {
         if (losses) return standingsSort.direction === "desc" ? losses : -losses;
       }
 
-      if (standingsSort.metric === "pointPercentage") {
-        const winPercentage = (bStats.winPercentage ?? -1) - (aStats.winPercentage ?? -1);
-        if (winPercentage) return winPercentage;
+      if (standingsSort.metric === "pointPercentage" || standingsSort.metric === "winPercentage") {
+        const tieBreakerMetric =
+          standingsSort.metric === "pointPercentage" ? "winPercentage" : "pointPercentage";
+        const tieBreaker =
+          (bStats[tieBreakerMetric] ?? -1) - (aStats[tieBreakerMetric] ?? -1);
+        if (tieBreaker) return tieBreaker;
       }
 
       return first.name.localeCompare(second.name);
@@ -1559,7 +1585,7 @@ function PlayerStandingsPanel({ players, isFinal = false }) {
           </h2>
           <p>
             {isFinal
-              ? "Remaining players, ranked by Point % then Win %."
+              ? `Remaining players, ranked by ${rankingMetric === "pointPercentage" ? "Point %" : "Win %"} then ${rankingMetric === "pointPercentage" ? "Win %" : "Point %"}.`
               : "Current standings for checked-in players. Scores update automatically in this browser."}
           </p>
         </div>
@@ -1770,8 +1796,15 @@ function StandbyPanel({ players, courts, onViewPlayers }) {
   );
 }
 
-function SessionResults({ players, organizerName }) {
-  const podium = rankPlayers(players, "pointPercentage");
+function SessionResults({
+  players,
+  organizerName,
+  rankingMetric = "pointPercentage",
+  onRankingMetricChange,
+  showRankingControls = true,
+}) {
+  const podium = rankPlayers(players, rankingMetric);
+  const tieBreakerLabel = rankingMetric === "pointPercentage" ? "Win %" : "Point %";
   const places = ["1ST", "2ND", "3RD"];
   const confettiPieces = Array.from({ length: 12 }, (_, index) => index);
   const championBurstVectors = [
@@ -1794,7 +1827,27 @@ function SessionResults({ players, organizerName }) {
       <div className="session-results-heading">
         <p className="eyebrow">SESSION COMPLETE</p>
         <h2 id="session-results-title">Top 3 overall</h2>
-        <p>Ranked by Point %, with Win % as the tiebreaker.</p>
+        <p className="session-results-description">
+          Ranked by {rankingMetric === "pointPercentage" ? "Point %" : "Win %"}, with {tieBreakerLabel} as the tiebreaker.
+        </p>
+        {showRankingControls && (
+          <div className="session-results-sort" role="group" aria-label="Choose the champion ranking">
+            <button
+              type="button"
+              aria-pressed={rankingMetric === "pointPercentage"}
+              onClick={() => onRankingMetricChange("pointPercentage")}
+            >
+              Point %
+            </button>
+            <button
+              type="button"
+              aria-pressed={rankingMetric === "winPercentage"}
+              onClick={() => onRankingMetricChange("winPercentage")}
+            >
+              Win %
+            </button>
+          </div>
+        )}
       </div>
       {podium.length ? (
         <ol className="session-podium">

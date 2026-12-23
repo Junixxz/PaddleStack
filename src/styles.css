@@ -314,7 +314,11 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 .session-results-heading { text-align: center; }
 .session-results-heading .eyebrow { margin-bottom: 7px; }
 .session-results-heading h2 { margin: 0 0 7px; font: 800 23px "Manrope", sans-serif; }
-.session-results-heading > p:last-child { margin: 0; color: #828d86; font-size: 11px; }
+.session-results-description { margin: 0; color: #828d86; font-size: 11px; }
+.session-results-sort { width: fit-content; margin: 14px auto 0; padding: 3px; display: flex; gap: 3px; border: 1px solid #e4eae4; border-radius: 8px; background: #f5f8f4; }
+.session-results-sort button { min-width: 82px; padding: 6px 11px; border: 0; border-radius: 5px; color: #718078; background: transparent; font-size: 10px; font-weight: 700; }
+.session-results-sort button[aria-pressed="true"] { color: #286b45; background: #e4f1e6; }
+.session-results-sort button:focus-visible { outline: 2px solid #69a985; outline-offset: 2px; }
 .session-podium { width: min(100%, 840px); margin: 32px auto 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 14px; list-style: none; }
 .session-podium-place { position: relative; min-height: 205px; padding: 20px 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px solid #e8ede7; border-radius: 10px; background: #fbfcfa; }
 .session-podium-place.podium-place-1 { min-height: 235px; border-color: #e7d69b; background: #fbf8ec; }
@@ -600,8 +604,11 @@ td { padding: 11px 10px; border-bottom: 1px solid #eff2ee; color: #657169; font-
 :root[data-theme="dark"] .finish-session-button:hover:not(:disabled) { border-color: #4b7959; background: #2d4333; }
 :root[data-theme="dark"] .live-pill.session-complete { color: #e1c77d; border-color: #544a2e; background: #2b281c; }
 :root[data-theme="dark"] .live-pill.session-complete span { background: #c7a74c; box-shadow: 0 0 0 3px #393522; }
-:root[data-theme="dark"] .session-results-heading > p:last-child,
+:root[data-theme="dark"] .session-results-description,
 :root[data-theme="dark"] .session-results-empty { color: #a0aea5; }
+:root[data-theme="dark"] .session-results-sort { border-color: #34443a; background: #151d18; }
+:root[data-theme="dark"] .session-results-sort button { color: #a0aea5; }
+:root[data-theme="dark"] .session-results-sort button[aria-pressed="true"] { color: #a7ddb5; background: #26382b; }
 :root[data-theme="dark"] .session-results-organizer { border-color: #354c3b; background: #24352a; }
 :root[data-theme="dark"] .session-results-organizer span { color: #9aa99e; }
 :root[data-theme="dark"] .session-results-organizer strong { color: #a7ddb5; }
